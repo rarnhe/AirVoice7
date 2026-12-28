@@ -3,9 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HostStartOptions } from '../port/http-port.ts';
+import type { TlsClientRequest, TlsClientResponse } from '../port/tls-port.ts';
 import type { AppManifestMeta } from '../shared/types.ts';
+import { createDictationService } from '../core/dictation.ts';
 import { createAppRouter } from '../core/router.ts';
 import { startAppSession, type ActiveSession } from '../core/session.ts';
+import { createNodeAudio } from '../adapter/node-audio.ts';
 import {
   createNodeBrowser,
   createNodeHttpServer,
@@ -13,11 +16,16 @@ import {
   type NodeHttpServer
 } from '../adapter/node-http.ts';
 import { createNodeStorage } from '../adapter/node-storage.ts';
+import { createNodeTlsClient } from '../adapter/node-tls.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 function loadManifest(): AppManifestMeta {
   return JSON.parse(fs.readFileSync(path.join(ROOT, 'app.manifest.json'), 'utf8')) as AppManifestMeta;
+}
+
+export interface NodeHostStartOptions extends HostStartOptions {
+  tlsTransport?: (req: TlsClientRequest) => TlsClientResponse;
 }
 
 export interface NodeHostHandle {
@@ -26,7 +34,7 @@ export interface NodeHostHandle {
   stop(): void;
 }
 
-export function startNodeHost(options: HostStartOptions = {}): NodeHostHandle {
+export function startNodeHost(options: NodeHostStartOptions = {}): NodeHostHandle {
   const manifest = loadManifest();
   const rootDir = options.rootDir ?? process.env.ROOT_DIR ?? path.join(os.tmpdir(), `${manifest.name}-data`);
   const port = options.port ?? (process.env.PORT ? Number(process.env.PORT) : manifest.defaultPort);
@@ -36,13 +44,18 @@ export function startNodeHost(options: HostStartOptions = {}): NodeHostHandle {
   const storage = createNodeStorage(rootDir);
   const server = createNodeHttpServer(log);
   const browser = createNodeBrowser(log);
+  const audio = createNodeAudio();
+  const tls = createNodeTlsClient({ configDir: rootDir, transport: options.tlsTransport });
+  const dictation = createDictationService({ audio, tls, log });
   const handler = createAppRouter({
     hostKind: 'node',
     appName: options.title ?? manifest.displayName,
     version: manifest.version,
     storage,
     log,
-    indexHtmlBase64
+    indexHtmlBase64,
+    dictation,
+    tls
   });
 
   const session = startAppSession(

@@ -1,5 +1,8 @@
+import type { AudioStartResult, AudioStopResult } from '../port/audio-port.ts';
 import type { HttpRequest, HttpResponse } from '../port/http-port.ts';
 import type { FileStat } from '../port/storage-port.ts';
+import type { TlsClientRequest, TlsClientResponse } from '../port/tls-port.ts';
+import type { AirVoiceConfig } from '../shared/types.ts';
 
 export interface NativeDirEntry {
   name: string;
@@ -29,7 +32,16 @@ export var IOS7_BRIDGE_SYMBOLS = [
   '__ios7DeleteFile',
   '__ios7MoveFile',
   '__ios7HttpStart',
-  '__ios7HttpStop'
+  '__ios7HttpStop',
+  '__ios7AudioStart',
+  '__ios7AudioStop',
+  '__ios7AudioCancel',
+  '__ios7AudioReleaseWav',
+  '__ios7TlsRequest',
+  '__ios7ReadConfig',
+  '__nativeHttpRequest',
+  '__nativeReadConfig',
+  '__nativeLog'
 ] as const;
 
 export interface Ios7BridgeGlobals {
@@ -49,6 +61,15 @@ export interface Ios7BridgeGlobals {
   __ios7MoveFile?: (srcPath: string, destPath: string, append: boolean) => boolean;
   __ios7HttpStart?: (port: number, handler: (req: HttpRequest) => HttpResponse) => number;
   __ios7HttpStop?: () => void;
+  __ios7AudioStart?: () => AudioStartResult;
+  __ios7AudioStop?: () => AudioStopResult;
+  __ios7AudioCancel?: () => boolean;
+  __ios7AudioReleaseWav?: (wavHandle: string) => void;
+  __ios7TlsRequest?: (req: TlsClientRequest) => TlsClientResponse;
+  __ios7ReadConfig?: () => Partial<AirVoiceConfig> | null;
+  __nativeHttpRequest?: (req: TlsClientRequest) => TlsClientResponse;
+  __nativeReadConfig?: () => Partial<AirVoiceConfig> | null;
+  __nativeLog?: (msg: string) => void;
 }
 
 export function getIos7Bridge(): Ios7BridgeGlobals {

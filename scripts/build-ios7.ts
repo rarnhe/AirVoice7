@@ -103,7 +103,8 @@ async function prestageTheosArchives(projectRoot: string): Promise<void> {
     'if [ "$(uname -s)" = "Linux" ]; then',
     '  [ -x "$THEOS_DIR/toolchain/linux/iphone/bin/arm64-apple-darwin14-ld" ] || [ -x "$THEOS_DIR/toolchain/linux/iphone/bin/ld" ] || echo "NEEDS_TOOLCHAIN=1"',
     'fi',
-    'command -v ldid >/dev/null 2>&1 || echo "NEEDS_LDID=1"'
+    'command -v ldid >/dev/null 2>&1 || echo "NEEDS_LDID=1"',
+    `[ -s "${path.join(projectRoot, '.theos-cache/mbedtls-3.6.2.tar.bz2').replace(/\\/g, '/')}" ] || echo "NEEDS_MBEDTLS=1"`
   ].join('\n');
 
   const probe = runBashViaStdin(probeScript + '\n', [], true);

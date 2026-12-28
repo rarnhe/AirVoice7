@@ -19,6 +19,7 @@ export interface AppManifest {
   notifyPrefix: string;
   runtimeDir: string;
   defaultPort: number;
+  proxyPort?: number;
   defaultTitle: string;
   minIosVersion: string;
   sdkVersion: string;

@@ -1,15 +1,17 @@
 import type { HostStartOptions, HostStatus, TimerPort } from '../port/http-port.ts';
+import { createDictationService } from '../core/dictation.ts';
 import { createAppRouter } from '../core/router.ts';
 import { startAppSession, type ActiveSession } from '../core/session.ts';
+import { createCocoaAudio } from '../adapter/cocoa-audio.ts';
 import { getIos7Bridge } from '../adapter/cocoa-bridge.ts';
 import {
   createCocoaBrowser,
   createCocoaHttpServer,
   createCocoaLog,
-  createCocoaTimers,
-  isCocoaUserToggle
+  createCocoaTimers
 } from '../adapter/cocoa-http.ts';
 import { createCocoaStorage } from '../adapter/cocoa-storage.ts';
+import { createCocoaTlsClient } from '../adapter/cocoa-tls.ts';
 
 declare const __APP_HTML_BASE64__: string;
 declare const __APP_NAME__: string;
@@ -37,25 +39,26 @@ export function start(opts?: HostStartOptions): HostStatus {
   stop();
   var options = opts || {};
   var port = typeof options.port === 'number' ? options.port : __APP_DEFAULT_PORT__;
-  var openBrowser =
-    typeof options.openBrowser === 'boolean'
-      ? options.openBrowser
-      : typeof options.isUserToggle === 'boolean'
-        ? options.isUserToggle
-        : isCocoaUserToggle();
+  // Headless mode by default: clicking IPA toggles daemon/icon silently without opening Safari UI.
+  var openBrowser = typeof options.openBrowser === 'boolean' ? options.openBrowser : false;
 
   var log = createCocoaLog();
   activeTimers = createCocoaTimers();
   var storage = createCocoaStorage(options.rootDir);
   var server = createCocoaHttpServer(log);
   var browser = createCocoaBrowser(log);
+  var audio = createCocoaAudio();
+  var tls = createCocoaTlsClient();
+  var dictation = createDictationService({ audio: audio, tls: tls, log: log });
   var handler = createAppRouter({
     hostKind: 'ios7',
     appName: options.title || __APP_NAME__,
     version: __APP_VERSION__,
     storage: storage,
     log: log,
-    indexHtmlBase64: __APP_HTML_BASE64__
+    indexHtmlBase64: __APP_HTML_BASE64__,
+    dictation: dictation,
+    tls: tls
   });
 
   activeSession = startAppSession(

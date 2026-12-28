@@ -18,7 +18,7 @@ async function main(): Promise<void> {
 
   const manifest = await readManifest(ROOT);
   const bundlePath = await buildRelease({ projectRoot: ROOT });
-  const remoteJsPath = `${manifest.runtimeDir}/main.js`;
+  const remoteJsPath = `${manifest.runtimeDir}/${manifest.jsBundleName}`;
   const reloadNotify = `${manifest.notifyPrefix}.reload`;
 
   console.log(`[deploy:js] Uploading ${path.basename(bundlePath)} -> ${user}@${host}:${remoteJsPath}`);

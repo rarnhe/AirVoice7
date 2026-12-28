@@ -118,7 +118,7 @@ function testDirectoryAndNamingAssertions(jsBundleName: string): void {
 
   // Native directory hygiene
   const nativeRoot = path.join(srcRoot, 'native');
-  const allowedNativeDirs = new Set(['app', 'daemon', 'includes', 'tweak']);
+  const allowedNativeDirs = new Set(['Resource', 'app', 'audio', 'daemon', 'includes', 'tls', 'tweak']);
   for (const ent of fs.readdirSync(nativeRoot, { withFileTypes: true })) {
     if (ent.isDirectory()) {
       assert(allowedNativeDirs.has(ent.name), `Unexpected subdirectory in src/native/: ${ent.name}`);
@@ -128,6 +128,7 @@ function testDirectoryAndNamingAssertions(jsBundleName: string): void {
   }
   const walkNative = (dir: string): void => {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (ent.name === '.theos' || ent.name === 'build' || ent.name === 'vendor') continue;
       const full = path.join(dir, ent.name);
       if (ent.isDirectory()) {
         walkNative(full);
@@ -216,7 +217,7 @@ function testAstDependencyMatrix(): void {
 function testThreeWayBridgeSymbolAlignment(): void {
   const daemonMain = fs.readFileSync(path.join(ROOT, 'src/native/daemon/main.m'), 'utf8');
   const objcSymbols = new Set<string>();
-  const re = /ctx\[@"(__ios7[A-Za-z0-9_]+)"\]\s*=/g;
+  const re = /ctx\[@"((?:__ios7|__native)[A-Za-z0-9_]+)"\]\s*=/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(daemonMain)) !== null) {
     objcSymbols.add(m[1]);
@@ -247,9 +248,14 @@ function testNativeSafetyAndManifestConsistency(): void {
     .join('\n');
   assert(!/\bUIKit\b/.test(daemonMakefileNoComments), 'src/native/daemon/Makefile MUST NOT link UIKit');
   assert(daemonMakefileNoComments.includes('-fobjc-arc'), 'src/native/daemon/Makefile must enable -fobjc-arc');
+  const daemonMain = fs.readFileSync(path.join(ROOT, 'src/native/daemon/main.m'), 'utf8');
+  const hasMakefileSectcreate = daemonMakefileNoComments.includes('-sectcreate,__TEXT,__info_plist,Info.plist');
+  const hasInlineAsmInfoPlist =
+    daemonMain.includes('.section __TEXT,__info_plist') &&
+    /\.incbin\s+\\?"Info\.plist\\?"/.test(daemonMain);
   assert(
-    daemonMakefileNoComments.includes('-sectcreate,__TEXT,__info_plist,Info.plist'),
-    'src/native/daemon/Makefile must embed Info.plist via -sectcreate for TCC identity'
+    hasMakefileSectcreate || hasInlineAsmInfoPlist,
+    'Daemon must embed __TEXT,__info_plist (via Makefile -sectcreate or src/native/daemon/main.m .section __TEXT,__info_plist + .incbin "Info.plist") for TCC identity'
   );
 
   const launchdPlist = fs.readFileSync(path.join(ROOT, 'src/native/daemon/LaunchDaemon.plist'), 'utf8');

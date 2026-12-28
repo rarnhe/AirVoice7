@@ -1,6 +1,8 @@
 import type { HttpRequest, HttpResponse, LogPort, RouteHandler } from '../port/http-port.ts';
 import type { StoragePort } from '../port/storage-port.ts';
+import type { TlsClientPort } from '../port/tls-port.ts';
 import type { HealthPayload, HostKind, ItemWritePayload, ItemsListPayload } from '../shared/types.ts';
+import type { DictationService } from './dictation.ts';
 import {
   decodeBase64Utf8,
   encodeUtf8Base64,
@@ -16,6 +18,9 @@ export interface RouterDependencies {
   storage: StoragePort;
   log: LogPort;
   indexHtmlBase64: string;
+  dictation?: DictationService;
+  tls?: TlsClientPort;
+  isEnabled?: () => boolean;
 }
 
 function jsonResponse(status: number, payload: unknown): HttpResponse {
@@ -43,6 +48,35 @@ export function createAppRouter(deps: RouterDependencies): RouteHandler {
     var method = (req.method || 'GET').toUpperCase();
     var reqPath = req.path || '/';
 
+    // Optional TLS 1.3 upgrade proxy prefix forwarding (/https://... or /http://...)
+    if (deps.tls && (reqPath.indexOf('/https://') === 0 || reqPath.indexOf('/http://') === 0)) {
+      var targetUrl = reqPath.slice(1) + (req.query ? '?' + req.query : '');
+      var fwdHeaders: { [key: string]: string } = {};
+      var srcHeaders = req.headers || {};
+      var hKeys = Object.keys(srcHeaders);
+      for (var i = 0; i < hKeys.length; i++) {
+        var hk = hKeys[i];
+        var low = hk.toLowerCase();
+        if (low === 'host' || low === 'connection' || low === 'content-length') continue;
+        fwdHeaders[hk] = srcHeaders[hk];
+      }
+      var upstream = deps.tls.request({
+        method: method,
+        url: targetUrl,
+        headers: fwdHeaders,
+        bodyText: req.bodyText || undefined,
+        timeoutMs: 15000
+      });
+      if (!upstream.ok && upstream.status <= 0) {
+        return jsonResponse(502, { status: 'error', error: upstream.error || 'Upstream TLS request failed' });
+      }
+      return {
+        status: upstream.status || 502,
+        headers: upstream.headers || { 'Content-Type': 'application/json; charset=utf-8' },
+        bodyText: upstream.bodyText
+      };
+    }
+
     if (method === 'GET' && (reqPath === '/' || reqPath === '/index.html')) {
       return {
         status: 200,
@@ -55,12 +89,17 @@ export function createAppRouter(deps: RouterDependencies): RouteHandler {
       };
     }
 
-    if (method === 'GET' && reqPath === '/api/health') {
+    if (method === 'GET' && (reqPath === '/health' || reqPath === '/api/health')) {
       var base = deps.storage.baseDir();
       deps.storage.mkdirp(base);
       var entries = deps.storage.listDir(base);
+      var currentMode = deps.dictation ? deps.dictation.currentMode() : 'idle';
+      var enabled = deps.isEnabled ? deps.isEnabled() : true;
       var health: HealthPayload = {
         ok: true,
+        status: 'ok',
+        mode: currentMode,
+        enabled: enabled,
         host: deps.hostKind,
         appName: deps.appName,
         version: deps.version,
@@ -68,6 +107,43 @@ export function createAppRouter(deps: RouterDependencies): RouteHandler {
         itemCount: entries.length
       };
       return jsonResponse(200, health);
+    }
+
+    if (method === 'POST' && reqPath === '/start') {
+      if (!deps.dictation) {
+        return jsonResponse(503, { status: 'error', error: 'Dictation service unavailable' });
+      }
+      if (deps.isEnabled && !deps.isEnabled()) {
+        return jsonResponse(403, { status: 'error', error: 'AirVoice7 is toggled OFF' });
+      }
+      var startRes = deps.dictation.start();
+      return jsonResponse(startRes.status === 'recording' ? 200 : 500, startRes);
+    }
+
+    if (method === 'POST' && reqPath === '/stop') {
+      if (!deps.dictation) {
+        return jsonResponse(503, { status: 'error', error: 'Dictation service unavailable' });
+      }
+      var overrideB64: string | undefined = undefined;
+      if (req.bodyText && req.bodyText.charAt(0) === '{') {
+        try {
+          var parsedBody = JSON.parse(req.bodyText) as { wavBase64?: string };
+          if (typeof parsedBody.wavBase64 === 'string' && parsedBody.wavBase64.length > 0) {
+            overrideB64 = parsedBody.wavBase64;
+          }
+        } catch (_e) {
+          // ignore non-JSON body
+        }
+      }
+      var stopRes = deps.dictation.stop(overrideB64);
+      return jsonResponse(stopRes.status === 'ok' ? 200 : 502, stopRes);
+    }
+
+    if (method === 'POST' && reqPath === '/cancel') {
+      if (!deps.dictation) {
+        return jsonResponse(200, { status: 'cancelled' });
+      }
+      return jsonResponse(200, deps.dictation.cancel());
     }
 
     if (method === 'GET' && reqPath === '/api/items') {

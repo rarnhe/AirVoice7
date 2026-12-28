@@ -34,3 +34,74 @@ jobs:
           name: ios7-es5-bundle
           path: dist/*.js
           if-no-files-found: error
+
+  build-ios7-native:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:ios7
+      - run: npm test
+      - name: Verify iOS 7 arm64 IPA and DEB deliverables
+        run: |
+          set -euo pipefail
+          ipa="dist/AirVoice7.ipa"
+          deb="dist/com.local.airvoice7_1.0.0_iphoneos-arm.deb"
+          test -s "$ipa"
+          test -s "$deb"
+
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          unzip -q "$ipa" -d "$tmp/ipa"
+          dpkg-deb -x "$deb" "$tmp/deb"
+
+          tweak="$tmp/deb/Library/MobileSubstrate/DynamicLibraries/AirVoiceTweak.dylib"
+          daemon="$tmp/deb/usr/local/bin/airvoice7d"
+          app_bin="$tmp/ipa/Payload/AirVoice7.app/AirVoice7"
+          test -s "$tweak"
+          test -s "$daemon"
+          test -s "$app_bin"
+
+          tweak_size=$(wc -c < "$tweak" | tr -d ' ')
+          echo "AirVoiceTweak.dylib size: ${tweak_size} bytes"
+          test "$tweak_size" -lt 51200
+
+          TOOLCHAIN_ROOT="${THEOS:-$HOME/theos}/toolchain/linux/iphone"
+          export LD_LIBRARY_PATH="$HOME/.local/lib:$TOOLCHAIN_ROOT/lib:${LD_LIBRARY_PATH:-}"
+          TOOLCHAIN_BIN="$TOOLCHAIN_ROOT/bin"
+
+          nm_out=$("$TOOLCHAIN_BIN/nm" -u "$daemon" "$tweak" "$app_bin")
+          if printf '%s\n' "$nm_out" | grep -E '(_getentropy|_getrandom|_clock_gettime|___cxa_guard)'; then
+            echo "ERROR: Forbidden iOS >7 or C++ guard symbol detected!" >&2
+            exit 1
+          fi
+
+          otool_libs=$("$TOOLCHAIN_BIN/otool" -L "$daemon")
+          echo "$otool_libs"
+          if printf '%s\n' "$otool_libs" | grep -q 'UIKit'; then
+            echo "ERROR: airvoice7d must NOT link UIKit!" >&2
+            exit 1
+          fi
+
+          otool_plist=$("$TOOLCHAIN_BIN/otool" -l "$daemon")
+          printf '%s\n' "$otool_plist" | grep -q 'sectname __info_plist'
+          LDID_BIN="$HOME/.local/bin/ldid"
+          if [ ! -x "$LDID_BIN" ]; then
+            LDID_BIN=$(command -v ldid 2>/dev/null || echo "$TOOLCHAIN_BIN/ldid")
+          fi
+          ldid_ent=$("$LDID_BIN" -e "$daemon")
+          printf '%s\n' "$ldid_ent" | grep -q 'kTCCServiceMicrophone'
+          echo "Verified IPA + DEB native deliverables (arm64 iOS 7.0, dylib < 50KB, no UIKit/_getentropy, TCC signed)."
+      - name: Upload iOS 7 arm64 IPA and DEB packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios7-arm64-packages
+          path: |
+            dist/*.ipa
+            dist/*.deb
+          if-no-files-found: error
+

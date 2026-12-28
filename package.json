@@ -1,7 +1,7 @@
 {
-  "name": "ios7-template",
+  "name": "AirVoice7",
   "version": "1.0.0",
-  "description": "Hexagonal iOS 7 (Objective-C + JavaScriptCore ES5) and Node.js application template",
+  "description": "Headless iOS 7 voice dictation and AI assistant (AudioQueue RAM WAV + mbedTLS 3.6 TLS 1.3 + JavaScriptCore ES5)",
   "private": true,
   "type": "module",
   "main": "src/host/node.ts",

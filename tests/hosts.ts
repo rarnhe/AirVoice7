@@ -5,6 +5,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { readManifest } from '../build.ts';
+import type { TlsClientRequest } from '../src/port/tls-port.ts';
 import { startNodeHost } from '../src/host/node.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -29,7 +30,16 @@ export const IOS7_VM_MOCK_SYMBOLS = [
   '__ios7DeleteFile',
   '__ios7MoveFile',
   '__ios7HttpStart',
-  '__ios7HttpStop'
+  '__ios7HttpStop',
+  '__ios7AudioStart',
+  '__ios7AudioStop',
+  '__ios7AudioCancel',
+  '__ios7AudioReleaseWav',
+  '__ios7TlsRequest',
+  '__ios7ReadConfig',
+  '__nativeHttpRequest',
+  '__nativeReadConfig',
+  '__nativeLog'
 ] as const;
 
 function extractEmbeddedPayload(code: string, varName: string): Buffer {
@@ -58,16 +68,46 @@ async function testIos7VmSimulation(): Promise<void> {
   let openedUrl = '';
   let httpStopped = false;
   let boundPort = 0;
+  let audioRecording = false;
+  const releasedWavs: string[] = [];
   const serverState: {
     handler: ((req: Record<string, unknown>) => Record<string, unknown>) | null;
   } = { handler: null };
   const logs: string[] = [];
   let timerSeq = 0;
 
+  const mockTlsHandler = (req: TlsClientRequest) => {
+    if (req.multipartAudio) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        bodyText: JSON.stringify({ text: '问一下 1+1等于几' })
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      bodyText: JSON.stringify({
+        choices: [{ message: { content: '1+1等于2。' } }]
+      })
+    };
+  };
+
+  const mockReadConfig = () => ({
+    asrUrl: 'https://api.siliconflow.cn/v1/audio/transcriptions',
+    asrApiKey: 'vm-asr-key',
+    llmUrl: 'https://api.deepseek.com/chat/completions',
+    llmApiKey: 'vm-llm-key',
+    wakePrefixes: ['问一下', '翻译成英文', '润色']
+  });
+
   try {
     const sandbox: Record<string, unknown> = {
       __ios7Log: (msg: string) => logs.push(msg),
-      __ios7GetLanIp: () => '192.168.1.42',
+      __nativeLog: (msg: string) => logs.push(msg),
+      __ios7GetLanIp: () => '127.0.0.1',
       __ios7IsUserToggle: () => true,
       __ios7OpenUrl: (url: string) => {
         openedUrl = url;
@@ -141,7 +181,27 @@ async function testIos7VmSimulation(): Promise<void> {
       },
       __ios7HttpStop: () => {
         httpStopped = true;
-      }
+      },
+      __ios7AudioStart: () => {
+        audioRecording = true;
+        return { ok: true };
+      },
+      __ios7AudioStop: () => {
+        if (!audioRecording) return { ok: false, wavHandle: '', byteLength: 0, durationMs: 0, error: 'not recording' };
+        audioRecording = false;
+        return { ok: true, wavHandle: 'wav-vm-1', byteLength: 16044, durationMs: 500 };
+      },
+      __ios7AudioCancel: () => {
+        audioRecording = false;
+        return true;
+      },
+      __ios7AudioReleaseWav: (h: string) => {
+        releasedWavs.push(h);
+      },
+      __ios7TlsRequest: mockTlsHandler,
+      __nativeHttpRequest: mockTlsHandler,
+      __ios7ReadConfig: mockReadConfig,
+      __nativeReadConfig: mockReadConfig
     };
 
     assert.deepEqual(
@@ -161,8 +221,38 @@ async function testIos7VmSimulation(): Promise<void> {
     assert.equal(st.running, true);
     assert.equal(st.host, 'ios7');
     assert.equal(boundPort, manifest.defaultPort);
-    assert.equal(openedUrl, `http://127.0.0.1:${manifest.defaultPort}/`);
+    // Headless requirement: toggling ON must NOT open Safari UI!
+    assert.equal(openedUrl, '', 'Headless iOS 7 toggle must not open Safari UI');
     assert(serverState.handler !== null, 'Expected __ios7HttpStart to receive route handler');
+
+    // End-to-end voice /start -> /stop inside iOS 7 JSC VM
+    const recStart = serverState.handler({
+      method: 'POST',
+      url: '/start',
+      path: '/start',
+      query: '',
+      headers: {},
+      bodyText: '',
+      remoteAddress: '127.0.0.1'
+    });
+    assert.equal(recStart.status, 200);
+    assert.equal(JSON.parse(String(recStart.bodyText)).status, 'recording');
+
+    const recStop = serverState.handler({
+      method: 'POST',
+      url: '/stop',
+      path: '/stop',
+      query: '',
+      headers: {},
+      bodyText: '',
+      remoteAddress: '127.0.0.1'
+    });
+    assert.equal(recStop.status, 200);
+    const stopData = JSON.parse(String(recStop.bodyText));
+    assert.equal(stopData.status, 'ok');
+    assert.equal(stopData.mode, 'assistant');
+    assert.equal(stopData.text, '1+1等于2。');
+    assert.deepEqual(releasedWavs, ['wav-vm-1']);
 
     // Verify native bodyFilePath data-plane bypass end-to-end inside VM.
     const stagedUpload = path.join(tmpDir, 'req-1.tmp');
@@ -182,8 +272,8 @@ async function testIos7VmSimulation(): Promise<void> {
 
     const healthRes = serverState.handler({
       method: 'GET',
-      url: '/api/health',
-      path: '/api/health',
+      url: '/health',
+      path: '/health',
       query: '',
       headers: {},
       bodyText: '',
@@ -192,6 +282,7 @@ async function testIos7VmSimulation(): Promise<void> {
     assert.equal(healthRes.status, 200);
     const health = JSON.parse(String(healthRes.bodyText));
     assert.equal(health.host, 'ios7');
+    assert.equal(health.mode, 'idle');
     assert.equal(health.itemCount, 1);
 
     stopFn();
@@ -211,12 +302,23 @@ async function testNodeHostIntegration(): Promise<void> {
     const port = await handle.server.waitListening();
     const base = `http://127.0.0.1:${port}`;
 
-    const healthRes = await fetch(`${base}/api/health`);
+    const healthRes = await fetch(`${base}/health`);
     assert.equal(healthRes.status, 200);
-    const health = (await healthRes.json()) as { ok: boolean; host: string; itemCount: number };
+    const health = (await healthRes.json()) as { ok: boolean; host: string; mode: string; itemCount: number };
     assert.equal(health.ok, true);
     assert.equal(health.host, 'node');
+    assert.equal(health.mode, 'idle');
     assert.equal(health.itemCount, 0);
+
+    const startRes = await fetch(`${base}/start`, { method: 'POST' });
+    assert.equal(startRes.status, 200);
+    assert.deepEqual(await startRes.json(), { status: 'recording' });
+
+    const stopRes = await fetch(`${base}/stop`, { method: 'POST' });
+    assert.equal(stopRes.status, 200);
+    const stopPayload = (await stopRes.json()) as { status: string; text: string };
+    assert.equal(stopPayload.status, 'ok');
+    assert(stopPayload.text.length > 0);
 
     const saveRes = await fetch(`${base}/api/items?name=hello.txt`, {
       method: 'POST',
