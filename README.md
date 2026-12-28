@@ -34,10 +34,10 @@
 
 ```mermaid
 flowchart TD
-    subgraph UI["UIKit 前台与桌面层 (AirVoiceTweak.dylib < 50KB)"]
+    subgraph UI["UIKit 与 AssistantServices 前台层 (AirVoiceTweak.dylib < 50KB)"]
         SB["SpringBoard 桌面点击拦截<br/>iOS 7 圆角遮罩热切 OFF / ON 双态图标"]
         APP["AirVoiceToggleApp 无界面兜底壳<br/>UIApplicationExitsOnSuspend"]
-        KB["接管系统键盘原生听写麦克风 (UIDictationView)<br/>保留原生声波小动画 + UITextInput 光标上屏"]
+        KB["AFDictationConnection 底层代理接管<br/>100% 原生 UIDictationView 声波动画 + 光标上屏"]
     end
 
     subgraph IPC["跨进程状态与双通道通信层"]
@@ -76,7 +76,7 @@ flowchart TD
 ### 2. 无界面点击触发与双态图标热切机制
 
 AirVoice7 彻底摒弃了传统 App 的配置窗口与 WebView 跳转：
-1. **SpringBoard 原地拦截（主路径）**：`src/native/tweak/Tweak.m` 注入 `com.apple.UIKit`。当用户在桌面点击 `AirVoice7` 图标时，SpringBoard 层直接拦截启动事件，原子翻转 `/var/mobile/Library/AirVoice7/.state`（`0` ↔ `1`），广播 `com.local.airvoice7.state` 与 `com.local.airvoice7.toggle` Darwin 通知，播放提示音（开启 `1104` / 关闭 `1105`），并即时刷新桌面图标纹理在 **OFF 态**（高保真格栅话筒与装填引信态）与 **ON 态**（格栅透光裂纹蓄势待发态）之间切换。
+1. **SpringBoard 原地拦截（主路径）**：`src/native/tweak/Tweak.m` 注入 `com.apple.UIKit`。当用户在桌面点击 `AirVoice7` 图标时，SpringBoard 层直接拦截启动事件，原子翻转 `/var/mobile/Library/AirVoice7/.state`（`0` ↔ `1`），广播 `com.local.airvoice7.state` 与 `com.local.airvoice7.toggle` Darwin 通知，播放提示音（开启 `1104` / 关闭 `1105`），并以 iOS 7 原厂超椭圆圆角遮罩即时刷新桌面图标纹理在 **OFF 态**（高保真格栅话筒与装填引信态）与 **ON 态**（格栅透光裂纹蓄势待发态）之间切换。
 2. **无界面可执行壳（兜底路径）**：`src/native/tweak/AirVoiceToggleApp.m` 编译为 `.ipa` 与 `/Applications/AirVoice7.app/` 内的可执行文件，配合 `src/native/Resource/Info.plist` 中的 `UIApplicationExitsOnSuspend = true`。即使在未加载 SpringBoard Hook 的环境下被直接拉起，也仅执行状态翻转、拉起 `airvoice7d` 并立刻 `suspend` + `exit(0)`，绝不创建 `UIWindow` 或打开 Safari。
 
 ### 3. 六边形 TypeScript 单层扁平架构与 25 符号三方桥接
@@ -100,7 +100,7 @@ AirVoice7 彻底摒弃了传统 App 的配置窗口与 WebView 跳转：
 - **`src/native/tls/`**：`mbedTLS 3.6.2` 静态库构建脚本、iOS 7 `SecRandomCopyBytes` 熵源适配 (`AirVoiceTlsPlatform.c`)、支持 Multipart WAV 上传与 Chunked 流式解码的 `AirVoiceTlsClient` 及 Mozilla `cacert.pem`。
 - **`src/native/audio/`**：基于 `AudioQueue` 的纯内存 `16kHz` PCM 环形采样与 WAV 合成器 (`AirVoiceAudioRecorder`)。
 - **`src/native/daemon/`**：无 `UIKit` 依赖的常驻守护进程 (`main.m`)、自动生成配置头 (`AppGeneratedConfig.h`)、跨进程 IPC 协议 (`AppIPC.h`)、动态反射辅助头 (`AppRuntime.h`)、内嵌 `__TEXT,__info_plist` 的 TCC 麦克风身份声明与 `LaunchDaemon.plist`。
-- **`src/native/tweak/`**：SpringBoard 双态图标拦截与全局键盘悬浮麦克风 (`Tweak.m` -> `AirVoiceTweak.dylib`) + 无界面触发壳 (`AirVoiceToggleApp.m` -> `AirVoice7`)。
+- **`src/native/tweak/`**：SpringBoard 双态圆角图标拦截 + `AFDictationConnection`/`AFPreferences` 底层听写代理无感替换（100% 保留 `UIDictationController` 与 `UIDictationView` 原生声波/思考动画，`Tweak.m` -> `AirVoiceTweak.dylib`）+ 无界面触发壳 (`AirVoiceToggleApp.m` -> `AirVoice7`)。
 - **`src/native/Resource/`**：应用 `Info.plist` 与全套 10 张 8-bit 不透明 `RGB` iOS 7 规格双态图标（`Icon-76@2x.png`、`Icon-On-76@2x.png`、`Icon-60@2x.png` 等）。
 
 ### 5. 双端口本地回环与离线沙盒 Plist IPC 降级闭环
