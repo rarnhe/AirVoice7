@@ -71,25 +71,9 @@ ARCHS := ${manifest.archs}
 
 include $(THEOS)/makefiles/common.mk
 
-SUBPROJECTS += tls audio app daemon tweak
+SUBPROJECTS += tls audio daemon tweak
 
 include $(THEOS_MAKE_PATH)/aggregate.mk
-`;
-
-  const appMakefile = `# AUTO-GENERATED from app.manifest.json by scripts/sync-manifest.ts.
-TARGET := iphone:clang:${manifest.sdkVersion}:${manifest.minIosVersion}
-ARCHS := ${manifest.archs}
-
-include $(THEOS)/makefiles/common.mk
-
-APPLICATION_NAME = ${manifest.displayName}
-${appVar}_FILES = main.m
-${appVar}_RESOURCE_FILES = Info.plist
-${appVar}_FRAMEWORKS = UIKit Foundation AudioToolbox
-${appVar}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I../includes -Wno-expansion-to-defined -Wno-deprecated-declarations
-${appVar}_LDFLAGS = -Wl,-no_encryption
-
-include $(THEOS_MAKE_PATH)/application.mk
 `;
 
   const appInfoPlist = `<?xml version="1.0" encoding="UTF-8"?>
@@ -177,7 +161,7 @@ include $(THEOS)/makefiles/common.mk
 TOOL_NAME = ${manifest.daemonName}
 ${daemonVar}_FILES = main.m
 ${daemonVar}_FRAMEWORKS = Foundation JavaScriptCore AudioToolbox AVFoundation Security
-${daemonVar}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I../includes -I../tls -I../audio -Wno-expansion-to-defined -Wno-deprecated-declarations
+${daemonVar}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I. -I../tls -I../audio -Wno-expansion-to-defined -Wno-deprecated-declarations
 ${daemonVar}_LDFLAGS = -Wl,-dead_strip -Wl,-no_encryption -L../audio/build -L../tls/build -lairvoice_audio -lairvoice_tls -lmbedtls -lmbedx509 -lmbedcrypto
 ${daemonVar}_CODESIGN_FLAGS = -Sentitlements.plist
 
@@ -246,10 +230,19 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = ${manifest.tweakName}
 ${tweakVar}_FILES = Tweak.m
 ${tweakVar}_FRAMEWORKS = UIKit Foundation AudioToolbox CoreGraphics
-${tweakVar}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I../includes -Wno-expansion-to-defined -Wno-deprecated-declarations
+${tweakVar}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I../daemon -Wno-expansion-to-defined -Wno-deprecated-declarations
 ${tweakVar}_LDFLAGS = -Wl,-no_encryption
 
 include $(THEOS_MAKE_PATH)/tweak.mk
+
+APPLICATION_NAME = ${manifest.displayName}
+${appVar}_FILES = AirVoiceToggleApp.m
+${appVar}_RESOURCE_DIRS = ../Resource
+${appVar}_FRAMEWORKS = UIKit Foundation AudioToolbox
+${appVar}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I../daemon -Wno-expansion-to-defined -Wno-deprecated-declarations
+${appVar}_LDFLAGS = -Wl,-no_encryption
+
+include $(THEOS_MAKE_PATH)/application.mk
 `;
 
   // com.apple.UIKit covers all UIKit processes (Notes, Safari, MobileSMS, 3rd-party apps, AND SpringBoard)
@@ -270,10 +263,9 @@ include $(THEOS_MAKE_PATH)/tweak.mk
 `;
 
   return {
-    'src/native/includes/AppGeneratedConfig.h': generatedHeader,
+    'src/native/daemon/AppGeneratedConfig.h': generatedHeader,
     'src/native/Makefile': topMakefile,
-    'src/native/app/Info.plist': appInfoPlist,
-    'src/native/app/Makefile': appMakefile,
+    'src/native/Resource/Info.plist': appInfoPlist,
     'src/native/daemon/Makefile': daemonMakefile,
     'src/native/daemon/Info.plist': daemonInfoPlist,
     'src/native/daemon/entitlements.plist': daemonEntitlements,

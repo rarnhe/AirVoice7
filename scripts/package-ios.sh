@@ -123,13 +123,6 @@ export AIRVOICE_CACHE_DIR="$cache_dir"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp -R "$project/src/native/." "$work/"
-mkdir -p "$work/app/Resources"
-if [ -f "$work/app/Info.plist" ]; then
-  cp -f "$work/app/Info.plist" "$work/app/Resources/Info.plist"
-fi
-if [ -d "$work/Resource" ]; then
-  cp -f "$work/Resource/"*.png "$work/app/Resources/" 2>/dev/null || true
-fi
 cd "$work"
 
 make clean >/dev/null 2>&1 || true
@@ -162,11 +155,8 @@ fi
 mkdir -p "$work/Payload"
 cp -R "$app_bundle" "$work/Payload/${APP_NAME}.app"
 rm -rf "$work/Payload/${APP_NAME}.app/"*.dSYM
-if [ -d "$work/app/Resources" ]; then
-  cp -R "$work/app/Resources/." "$work/Payload/${APP_NAME}.app/"
-fi
-if [ -f "$work/app/Info.plist" ]; then
-  cp -f "$work/app/Info.plist" "$work/Payload/${APP_NAME}.app/Info.plist"
+if [ -f "$work/Resource/Info.plist" ]; then
+  cp -f "$work/Resource/Info.plist" "$work/Payload/${APP_NAME}.app/Info.plist"
 fi
 if [ -d "$work/Resource" ]; then
   cp -f "$work/Resource/"*.png "$work/Payload/${APP_NAME}.app/" 2>/dev/null || true

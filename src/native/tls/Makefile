@@ -34,7 +34,7 @@ USER_CFG_MACRO := $(BUILD_DIR)/UserConfigMacro.h
 OPT_FLAGS := -Os -ffunction-sections -fdata-sections
 MBEDTLS_CFLAGS := $(IOS_FLAGS) $(OPT_FLAGS) -I$(CURDIR) -include $(USER_CFG_MACRO) -Wno-unused-function -Wno-macro-redefined
 OBJC_CFLAGS := $(IOS_FLAGS) $(OPT_FLAGS) -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics \
-	-I$(CURDIR) -I$(CURDIR)/../includes -I$(MBEDTLS_DIR)/include \
+	-I$(CURDIR) -I$(CURDIR)/../daemon -I$(MBEDTLS_DIR)/include \
 	-include $(USER_CFG_MACRO) \
 	-Wall -Wextra -Wno-expansion-to-defined -Wno-deprecated-declarations
 

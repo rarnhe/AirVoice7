@@ -116,15 +116,18 @@ function testDirectoryAndNamingAssertions(jsBundleName: string): void {
     assert(lines <= 120, `src/host/${hf} exceeds thin host limit (${lines} > 120 lines)`);
   }
 
-  // Native directory hygiene
+  // Native directory hygiene: strictly 5 functional module directories + top-level Makefile
   const nativeRoot = path.join(srcRoot, 'native');
-  const allowedNativeDirs = new Set(['Resource', 'app', 'audio', 'daemon', 'includes', 'tls', 'tweak']);
+  const allowedNativeDirs = new Set(['Resource', 'audio', 'daemon', 'tls', 'tweak']);
   for (const ent of fs.readdirSync(nativeRoot, { withFileTypes: true })) {
     if (ent.isDirectory()) {
       assert(allowedNativeDirs.has(ent.name), `Unexpected subdirectory in src/native/: ${ent.name}`);
     } else {
       assert.equal(ent.name, 'Makefile', `Unexpected top-level file in src/native/: ${ent.name}`);
     }
+  }
+  for (const reqNative of allowedNativeDirs) {
+    assert(fs.existsSync(path.join(nativeRoot, reqNative)), `Missing required native module src/native/${reqNative}/`);
   }
   const walkNative = (dir: string): void => {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {

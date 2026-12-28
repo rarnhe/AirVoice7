@@ -3,6 +3,7 @@
 #include <spawn.h>
 #include <signal.h>
 #include <unistd.h>
+#include <errno.h>
 #import "AppGeneratedConfig.h"
 #import "AppIPC.h"
 #import "AppRuntime.h"

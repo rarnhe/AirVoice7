@@ -25,7 +25,7 @@ else
   TARGET_FLAGS := -target arm64-apple-ios7.0
 endif
 
-CFLAGS_COMMON := $(TARGET_FLAGS) -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -Os -Wall -Wextra -Werror -Wno-unused-command-line-argument -Qunused-arguments -I../includes -I.
+CFLAGS_COMMON := $(TARGET_FLAGS) -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -Os -Wall -Wextra -Werror -Wno-unused-command-line-argument -Qunused-arguments -I../daemon -I.
 ifneq ($(strip $(SDK)),)
   CFLAGS_COMMON += -isysroot "$(SDK)"
 endif
