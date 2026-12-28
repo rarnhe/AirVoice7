@@ -1,4 +1,4 @@
-# ios7-template
+# AirVoice7
 
 > **Objective-C 原生壳 + TypeScript 编译 ES5 跑 iOS 7 JavaScriptCore（JSC）** 的六边形同源仓库模板。
 
