@@ -150,15 +150,20 @@ function testDirectoryAndNamingAssertions(jsBundleName: string): void {
   const htmlFiles = assetEntries.filter(e => e.isFile() && e.name.endsWith('.html')).map(e => e.name);
   assert.deepEqual(htmlFiles, ['index.html'], 'assets/ must contain only index.html as HTML file');
 
-  // Dist: strictly flat if present
+  // Dist: strictly flat, tracking only install-ipa-deb.ts plus built artifacts
   const distDir = path.join(ROOT, 'dist');
   if (fs.existsSync(distDir)) {
     const distEntries = fs.readdirSync(distDir, { withFileTypes: true });
     for (const ent of distEntries) {
       assert(!ent.isDirectory(), `Subdirectory forbidden in dist/: ${ent.name}`);
     }
+    const tsHelpers = distEntries.filter(e => e.isFile() && e.name.endsWith('.ts')).map(e => e.name);
+    assert.deepEqual(tsHelpers, ['install-ipa-deb.ts'], 'dist/ must track install-ipa-deb.ts as its sole .ts helper');
     const jsOutputs = distEntries.filter(e => e.isFile() && e.name.endsWith('.js')).map(e => e.name);
-    assert.deepEqual(jsOutputs, [jsBundleName], `dist/ must only contain ${jsBundleName} as JS artifact`);
+    assert(
+      jsOutputs.length === 0 || (jsOutputs.length === 1 && jsOutputs[0] === jsBundleName),
+      `dist/ must only contain ${jsBundleName} as JS artifact, got: ${jsOutputs.join(', ')}`
+    );
   }
 }
 

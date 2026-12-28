@@ -15,12 +15,13 @@
   },
   "include": [
     "build.ts",
+    "dist/install-ipa-deb.ts",
     "src/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts"
   ],
   "exclude": [
     "node_modules",
-    "dist"
+    "dist/*.js"
   ]
 }

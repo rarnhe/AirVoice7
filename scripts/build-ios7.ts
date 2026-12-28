@@ -28,6 +28,11 @@ const THEOS_ASSETS: DownloadAsset[] = [
     key: 'NEEDS_TOOLCHAIN',
     fileName: 'linux-ios-arm64e-clang-toolchain.tar.lzma',
     url: 'https://github.com/sbingner/llvm-project/releases/download/v10.0.0-2/linux-ios-arm64e-clang-toolchain.tar.lzma'
+  },
+  {
+    key: 'NEEDS_MBEDTLS',
+    fileName: 'mbedtls-3.6.2.tar.bz2',
+    url: 'https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2'
   }
 ];
 
@@ -103,8 +108,7 @@ async function prestageTheosArchives(projectRoot: string): Promise<void> {
     'if [ "$(uname -s)" = "Linux" ]; then',
     '  [ -x "$THEOS_DIR/toolchain/linux/iphone/bin/arm64-apple-darwin14-ld" ] || [ -x "$THEOS_DIR/toolchain/linux/iphone/bin/ld" ] || echo "NEEDS_TOOLCHAIN=1"',
     'fi',
-    'command -v ldid >/dev/null 2>&1 || echo "NEEDS_LDID=1"',
-    `[ -s "${path.join(projectRoot, '.theos-cache/mbedtls-3.6.2.tar.bz2').replace(/\\/g, '/')}" ] || echo "NEEDS_MBEDTLS=1"`
+    'command -v ldid >/dev/null 2>&1 || echo "NEEDS_LDID=1"'
   ].join('\n');
 
   const probe = runBashViaStdin(probeScript + '\n', [], true);
@@ -123,9 +127,14 @@ async function prestageTheosArchives(projectRoot: string): Promise<void> {
     if (trimmed.startsWith('ARCH=')) arch = trimmed.slice(5);
     else if (trimmed.endsWith('=1')) flags.add(trimmed.split('=')[0]);
   }
-  if (flags.size === 0) return;
 
   const cacheDir = path.join(projectRoot, '.theos-cache');
+  const mbedtlsCachePath = path.join(cacheDir, 'mbedtls-3.6.2.tar.bz2');
+  if (!fs.existsSync(mbedtlsCachePath) || fs.statSync(mbedtlsCachePath).size <= 1024) {
+    flags.add('NEEDS_MBEDTLS');
+  }
+  if (flags.size === 0) return;
+
   for (const asset of THEOS_ASSETS) {
     if (flags.has(asset.key)) {
       await downloadOnHost(asset.url, path.join(cacheDir, asset.fileName));

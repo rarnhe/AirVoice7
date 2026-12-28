@@ -30,7 +30,7 @@ TS 五层（`shared`、`port`、`core`、`adapter`、`host`）均要求**严格�
 | `src/host/` | 精确白名单 `['ios7.ts', 'node.ts']` | 禁额外入口，每文件 `<= 120` 行 |
 | `src/native/` | 顶层仅 `Makefile` + 五大功能模块目录 `Resource`、`audio`、`daemon`、`tls`、`tweak`（零三级子目录）；ObjC 源码 `UpperCamelCase.m/.h`（`main.m`/`Tweak.m` 例外） | 禁 `.ts` 文件、禁 `app/` 或 `includes/` 等非功能模块目录 |
 | `assets/` | 仅单一 `index.html` 作为 HTML 文件 + 双态预览图标 `icon-off.png`、`icon-on.png` | 禁多 HTML 碎片页 |
-| `dist/` | 严格扁平零子目录，仅允许 `bundle.js`、`AirVoice7.ipa` 与 `com.local.airvoice7_<ver>_iphoneos-arm.deb` | 禁子目录、禁提交构建产物至 Git |
+| `dist/` | 严格扁平零子目录，仅跟踪 `install-ipa-deb.ts` 并产出 `bundle.js`、`AirVoice7.ipa`、`com.local.airvoice7_<ver>_iphoneos-arm.deb` | 禁子目录、禁提交编译产物至 Git |
 
 ---
 

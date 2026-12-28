@@ -152,9 +152,33 @@ npm run build:ios7
 - `dist/AirVoice7.ipa`：自包含应用包（内置无界面开关壳与守护进程载荷）。
 - `dist/bundle.js`：经过 ES5 语法与 JSC 兼容性验证的核心业务脚本。
 
-### 3. iOS 7 真机安装步骤
+### 3. iOS 7 真机安装与配置
 
-推荐使用 **`.deb` 方式** 在已越狱的 iOS 7.x `arm64` 设备（确保已安装 Cydia Substrate / MobileSubstrate 及 OpenSSH）上获得完整的桌面原地热切与全局键盘悬浮球体验：
+确保已越狱的 iOS 7.x `arm64` 设备已安装 **Cydia Substrate (MobileSubstrate)**、**AppSync Unified**（安装 IPA 所需）及 **OpenSSH**。提供 **Windows USB 一键安装** 与 **局域网 SSH 手动安装** 两种方式：
+
+#### 方式一：Windows PowerShell USB 一键安装（推荐，`dist/install-ipa-deb.ts`）
+
+使用数据线连接一台已信任此电脑的 iPad / iPhone（需在 `%LOCALAPPDATA%\Programs\libimobiledevice.1.2.1-r1122-win-x64` 部署 `idevice_id.exe`、`ideviceinstaller.exe`、`iproxy.exe`），在 PowerShell 中进入 `dist` 目录执行：
+
+```powershell
+cd .\dist
+
+# 默认模式 (both)：通过 USB 先安装 AirVoice7.ipa，再经 iproxy + SSH 管道安装 DEB 并自动校验 dpkg 状态与 com.airvoice7.daemon 后台服务
+node .\install-ipa-deb.ts
+# 等价于：
+node .\install-ipa-deb.ts both
+
+# 仅通过 USB 安装 AirVoice7.ipa
+node .\install-ipa-deb.ts ipa
+
+# 仅通过 USB (iproxy 转发 22 端口 + SSH) 安装 com.local.airvoice7_1.0.0_iphoneos-arm.deb 并检查 launchctl 服务
+node .\install-ipa-deb.ts deb
+
+# 查看命令行帮助
+node .\install-ipa-deb.ts --help
+```
+
+#### 方式二：局域网 Wi-Fi SSH 安装 `.deb`
 
 ```bash
 # 1. 将编译好的 .deb 上传至 iOS 7 设备
@@ -164,7 +188,7 @@ scp dist/com.local.airvoice7_1.0.0_iphoneos-arm.deb root@<设备局域网IP>:/va
 ssh root@<设备局域网IP> "dpkg -i /var/root/com.local.airvoice7_1.0.0_iphoneos-arm.deb && killall -9 SpringBoard"
 ```
 
-> **提示**：`postinst` 脚本会自动创建 `/var/mobile/Library/AirVoice7/` 运行目录、写入默认 `config.json`（若尚不存在）、向 `/var/mobile/Library/TCC/TCC.db` 注册 `kTCCServiceMicrophone` 麦克风免弹窗授权、以 `mobile` 最小权限加载 `airvoice7d` LaunchDaemon，并刷新 `uicache` 桌面图标缓存。若使用 AppSync + `ipa` 安装工具（如 `ideviceinstaller` / Filza）也可直接安装 `dist/AirVoice7.ipa`。
+> **提示**：`postinst` 脚本会自动创建 `/var/mobile/Library/AirVoice7/` 运行目录、写入默认 `config.json`（若尚不存在）、向 `/var/mobile/Library/TCC/TCC.db` 注册 `kTCCServiceMicrophone` 麦克风免弹窗授权、以 `mobile` 最小权限加载 `airvoice7d` (`com.airvoice7.daemon`) LaunchDaemon，并刷新 `uicache` 桌面图标缓存。
 
 ### 4. 配置 API 密钥 (`/var/mobile/Library/AirVoice7/config.json`)
 
@@ -243,6 +267,8 @@ IOS_HOST=192.168.1.42 npm run deploy:js
 ├── app.manifest.json          # 单一事实来源（Bundle ID、端口、通知前缀、版本、TCC 权限）
 ├── assets/                    # 仓库预览双态图标 (icon-off.png / icon-on.png) 与调试单页 index.html
 ├── build.ts                   # TS -> ES5 单文件打包 + Acorn ES5.1 语法 & iOS 7 JSC 标准库静态门禁
+├── dist/
+│   └── install-ipa-deb.ts     # Windows PowerShell USB 一键安装 AirVoice7.ipa + .deb 辅助脚本（Git 跟踪）
 ├── scripts/
 │   ├── sync-manifest.ts       # app.manifest.json -> 原生配置头 / Makefile / Plist 自动生成与漂移校验
 │   ├── build-ios7.ts          # 跨平台自举 Theos / SDK / Clang / ldid 构建入口（支持 Linux / macOS / WSL2）
