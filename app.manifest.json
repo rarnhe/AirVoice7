@@ -1,0 +1,11 @@
+{
+  "name": "airvoice7",
+  "displayName": "Air Voice7",
+  "bundleId": "com.local.airvoice7",
+  "daemonName": "airvoice7d",
+  "daemonLabel": "com.local.airvoice7d",
+  "tweakName": "airvoice7toggle",
+  "notifyPrefix": "com.local.airvoice7",
+  "runtimeDir": "/var/mobile/Library/AirVoice7",
+  "defaultPort": 8789
+}
