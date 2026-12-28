@@ -35,9 +35,9 @@
 ```mermaid
 flowchart TD
     subgraph UI["UIKit 前台与桌面层 (AirVoiceTweak.dylib < 50KB)"]
-        SB["SpringBoard 桌面点击拦截<br/>原地热切 OFF / ON 双态图标"]
+        SB["SpringBoard 桌面点击拦截<br/>iOS 7 圆角遮罩热切 OFF / ON 双态图标"]
         APP["AirVoiceToggleApp 无界面兜底壳<br/>UIApplicationExitsOnSuspend"]
-        KB["全局键盘悬浮麦克风条<br/>零焦点抢占 + UITextInput 光标上屏"]
+        KB["接管系统键盘原生听写麦克风 (UIDictationView)<br/>保留原生声波小动画 + UITextInput 光标上屏"]
     end
 
     subgraph IPC["跨进程状态与双通道通信层"]
@@ -178,6 +178,8 @@ node .\install-ipa-deb.ts deb
 node .\install-ipa-deb.ts --help
 ```
 
+> **一步到位免手工配密钥**：只要在本地 `dist\config.json` 或仓库根目录 `config.json` 中预先填好非空 `asrApiKey` / `llmApiKey`（这两个路径均已加入 `.gitignore`，绝不会被误提交泄露），运行 `node .\install-ipa-deb.ts`（`both` 或 `deb` 模式）时就会通过同一条 USB SSH 通道自动将配置同步至 iPad 的 `/var/mobile/Library/AirVoice7/config.json` 并修正 `mobile:mobile` 权限（同时自动剥离 Windows 记事本常见的 UTF-8 BOM 头），装完即可直接开口听写！
+
 #### 方式二：局域网 Wi-Fi SSH 安装 `.deb`
 
 ```bash
@@ -192,7 +194,7 @@ ssh root@<设备局域网IP> "dpkg -i /var/root/com.local.airvoice7_1.0.0_iphone
 
 ### 4. 配置 API 密钥 (`/var/mobile/Library/AirVoice7/config.json`)
 
-首次安装后，编辑设备上的 `/var/mobile/Library/AirVoice7/config.json` 填入你的语音识别（ASR）与大模型（LLM）API Key：
+可在运行 `install-ipa-deb.ts` 前在本地创建 `config.json`（或 `dist/config.json`）自动同步，或直接编辑设备上的 `/var/mobile/Library/AirVoice7/config.json` 填入你的语音识别（ASR）与大模型（LLM）API Key：
 
 ```json
 {
@@ -212,26 +214,26 @@ ssh root@<设备局域网IP> "dpkg -i /var/root/com.local.airvoice7_1.0.0_iphone
 
 | 字段名 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `asrUrl` | `string` | `https://api.siliconflow.cn/v1/audio/transcriptions` | OpenAI `/v1/audio/transcriptions` 兼容的 Multipart 语音转写接口地址 |
-| `asrApiKey` | `string` | `""` | ASR 服务 Bearer API Key（必填，否则无法语音识别） |
-| `asrModel` | `string` | `FunAudioLLM/SenseVoiceSmall` | 语音识别模型名称（原生支持自动过滤 SenseVoice `<\|...\|>` 标签） |
-| `llmUrl` | `string` | `https://api.deepseek.com/chat/completions` | OpenAI `/v1/chat/completions` 兼容的大模型对话接口地址 |
-| `llmApiKey` | `string` | `""` | LLM 服务 Bearer API Key（留空时仅开启纯语音听写，命中唤醒词会回退输出原转写文本） |
-| `llmModel` | `string` | `deepseek-chat` | 大模型名称（如 `deepseek-chat`、`gpt-4o-mini` 等） |
-| `systemPrompt` | `string` | 键盘直出提示词 | 控制 AI 输出不带废话与代码块围栏的系统级提示词 |
-| `wakePrefixes` | `string[]` | `["问一下", "翻译成英文", "翻译成中文", "润色"]` | 触发 AI 模式的语音前缀列表（按顺序前缀匹配） |
-| `timeoutMs` | `number` | `15000` | 单次 TLS 1.3 请求超时时间（毫秒） |
+| `asrUrl` | `string` | `https://api.siliconflow.cn/v1/audio/transcriptions` | OpenAI `/v1/audio/transcriptions` 兼容的 Multipart 语音转写接口地址（兼容别名 `asr_url`；自建内网无鉴权 Whisper 服务可留空 `asrApiKey`） |
+| `asrApiKey` | `string` | `""` | ASR 服务 API Key（兼容别名 `asr_api_key` / `apiKey` / `api_key`；自动剥离 UTF-8 BOM、首尾空白及误填的 `Bearer ` 前缀） |
+| `asrModel` | `string` | `FunAudioLLM/SenseVoiceSmall` | 语音识别模型名称（兼容别名 `asr_model`；原生支持自动过滤 SenseVoice `<\|...\|>` 标签） |
+| `llmUrl` | `string` | `https://api.deepseek.com/chat/completions` | OpenAI `/v1/chat/completions` 兼容的大模型对话接口地址（兼容别名 `llm_url`） |
+| `llmApiKey` | `string` | `""` | LLM 服务 API Key（兼容别名 `llm_api_key`；留空时仅开启纯语音听写，命中唤醒词会回退输出原转写文本） |
+| `llmModel` | `string` | `deepseek-chat` | 大模型名称（兼容别名 `llm_model`，如 `deepseek-chat`、`gpt-4o-mini` 等） |
+| `systemPrompt` | `string` | 键盘直出提示词 | 控制 AI 输出不带废话与代码块围栏的系统级提示词（兼容别名 `system_prompt`） |
+| `wakePrefixes` | `string[]` | `["问一下", "翻译成英文", "翻译成中文", "润色"]` | 触发 AI 模式的语音前缀列表（兼容别名 `wake_prefixes`，按顺序前缀匹配） |
+| `timeoutMs` | `number` | `15000` | 单次 TLS 1.3 请求超时时间，单位毫秒（兼容别名 `timeout_ms`） |
 
 修改 `config.json` 后**无需重启守护进程**，下一次点击麦克风说话时即时生效。
 
-### 5. 日常操作：双态图标开关、语音听写与 AI 唤醒词
+### 5. 日常操作：双态图标开关、原生听写动画与 AI 唤醒词
 
 1. **桌面点击切换总开关**：
-   - **关闭态（OFF 图标）**：全局键盘不显示任何悬浮控件，零打扰、零录音开销。
-   - **点击桌面 `AirVoice7` 图标切换至开启态（ON 图标）**：伴随提示音，图标原地切换为发光蓄势的 ON 态，后台 `airvoice7d` 就绪。再次点击桌面图标即可随时切回 OFF 态。
-2. **全局键盘语音听写（普通直出模式）**：
-   - 在备忘录、Safari 地址栏/搜索框、信息或任意第三方 App 点击输入框唤出系统键盘，键盘上方会出现轻量化麦克风悬浮胶囊（状态标签 `userInteractionEnabled = NO`，绝不抢占键盘打字焦点）。
-   - **点击麦克风开始说话 -> 再点一次结束录音**：例如说出 *“今天下午三点在二号会议室开架构评审会”*，片刻后文字将直接插入当前输入框光标处。
+   - **关闭态（OFF 图标）**：不接管系统键盘听写，零后台录音开销。
+   - **点击桌面 `AirVoice7` 图标切换至开启态（ON 图标）**：伴随提示音，桌面图标沿用苹果原厂 iOS 7 超椭圆圆角遮罩原地热切为发光蓄势的 ON 态，后台 `airvoice7d` 就绪。再次点击桌面图标即可随时切回 OFF 态。
+2. **全局键盘原生语音听写（普通直出模式）**：
+   - 在备忘录、Safari 地址栏/搜索框、信息或任意第三方 App 点击输入框唤出系统键盘，直接点击 iOS 7 系统键盘自带的**麦克风键**。
+   - 系统将展示**原汁原味的 iOS 7 原生听写声波小动画**（不额外附加任何突兀的自定义文字悬浮条，并自动拦截已失效的苹果旧版 Siri 联网连接）；说完后点击原生听写界面的 **“完成”**（或再次点击麦克风），原生思考动画结束后文字将静默直接插入当前输入框光标处。
 3. **AI 唤醒词助手模式（翻译 / 润色 / 问答直接上屏）**：
    只需在说话开头带上 `wakePrefixes` 中的任意唤醒词，AirVoice7 识别后会自动将后续指令交给大模型处理，并把**处理后的最终结果**直接输入到光标处：
    - **智能问答（`"问一下..."`）**：说 *“问一下 iPad Air 一代是什么时候发布的，搭载什么处理器”* -> 光标处直接输入精炼答案。

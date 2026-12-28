@@ -13,9 +13,12 @@ import {
   sanitizeFileName
 } from '../src/shared/codec.ts';
 import {
+  cleanApiKeyValue,
   createDictationService,
   matchWakeInstruction,
-  normalizeDictationText
+  normalizeDictationText,
+  requiresCloudAsrApiKey,
+  resolveAirVoiceConfig
 } from '../src/core/dictation.ts';
 import { createAppRouter } from '../src/core/router.ts';
 import { startAppSession } from '../src/core/session.ts';
@@ -84,7 +87,7 @@ export async function runCoreTests(): Promise<void> {
   assert.equal(sanitizeFileName('CON.txt'), '_CON.txt');
   assert.equal(joinPosixPath('/var/mobile/data/', '/a.txt'), '/var/mobile/data/a.txt');
 
-  // 2. Wake-prefix & ASR normalization tests
+  // 2. Wake-prefix, ASR normalization & config alias / BOM / Bearer sanitization tests
   assert.equal(normalizeDictationText('<|zh|><|NEUTRAL|><|Speech|> 今天天气真不错 '), '今天天气真不错');
   const w1 = matchWakeInstruction('翻译成英文：你好世界', ['问一下', '翻译成英文', '润色']);
   assert.equal(w1.matched, true);
@@ -92,6 +95,98 @@ export async function runCoreTests(): Promise<void> {
   assert.equal(w1.instruction, '你好世界');
   const w2 = matchWakeInstruction('普通听写输入', ['问一下', '翻译成英文', '润色']);
   assert.equal(w2.matched, false);
+
+  assert.equal(cleanApiKeyValue('\uFEFF  Bearer   bearer sk-live-12345 \r\n'), 'sk-live-12345');
+  const aliasedCfg = resolveAirVoiceConfig({
+    asr_url: '  https://api.groq.com/openai/v1/audio/transcriptions \n',
+    api_key: '\uFEFFBearer sk-alias-key\r\n',
+    asr_model: ' whisper-large-v3 ',
+    llm_url: ' https://api.openai.com/v1/chat/completions ',
+    llm_api_key: 'BEARER sk-llm-alias',
+    llm_model: ' gpt-4o-mini ',
+    wake_prefixes: [' 问一下 ', ' 润色 '],
+    timeout_ms: 20000
+  });
+  assert.equal(aliasedCfg.asrUrl, 'https://api.groq.com/openai/v1/audio/transcriptions');
+  assert.equal(aliasedCfg.asrApiKey, 'sk-alias-key');
+  assert.equal(aliasedCfg.asrModel, 'whisper-large-v3');
+  assert.equal(aliasedCfg.llmUrl, 'https://api.openai.com/v1/chat/completions');
+  assert.equal(aliasedCfg.llmApiKey, 'sk-llm-alias');
+  assert.equal(aliasedCfg.llmModel, 'gpt-4o-mini');
+  assert.deepEqual(aliasedCfg.wakePrefixes, ['问一下', '润色']);
+  assert.equal(aliasedCfg.timeoutMs, 20000);
+
+  assert.equal(requiresCloudAsrApiKey('https://api.siliconflow.cn/v1/audio/transcriptions'), true);
+  assert.equal(requiresCloudAsrApiKey('https://api.groq.com/openai/v1/audio/transcriptions'), true);
+  assert.equal(requiresCloudAsrApiKey('https://api.openai.com/v1/audio/transcriptions'), true);
+  assert.equal(requiresCloudAsrApiKey('http://192.168.1.50:9000/v1/audio/transcriptions'), false);
+  assert.equal(requiresCloudAsrApiKey('http://whisper.lan:8080/inference'), false);
+
+  // 2b. Empty cloud API key precheck, custom LAN Whisper no-auth bypass & HTTP 401 diagnostic tests
+  {
+    const diagLogs: string[] = [];
+    let reqCount = 0;
+    let currentCfg: Record<string, unknown> = {
+      asrUrl: 'https://api.siliconflow.cn/v1/audio/transcriptions',
+      asrApiKey: '  \uFEFF  '
+    };
+    let mockStatus = 200;
+    let mockBody = JSON.stringify({ text: '内网无鉴权转写成功' });
+
+    const diagDict = createDictationService({
+      audio: {
+        startRecording: () => ({ ok: true }),
+        stopRecording: () => ({ ok: true, wavHandle: 'wav-diag', byteLength: 8044, durationMs: 250 }),
+        cancelRecording: () => true,
+        releaseWav: () => {}
+      },
+      tls: {
+        readConfig: () => currentCfg,
+        request: req => {
+          reqCount++;
+          return {
+            ok: mockStatus >= 200 && mockStatus < 300,
+            status: mockStatus,
+            headers: { 'content-type': 'application/json' },
+            bodyText: mockBody,
+            error: mockStatus === 401 ? 'HTTP 401' : undefined
+          };
+        }
+      },
+      log: { info: m => diagLogs.push(m), error: m => diagLogs.push(m) }
+    });
+
+    // Empty key against SiliconFlow must be blocked before network request
+    diagDict.start();
+    const emptyKeyRes = diagDict.stop();
+    assert.equal(emptyKeyRes.status, 'error');
+    assert.equal(emptyKeyRes.error, '请先在 /var/mobile/Library/AirVoice7/config.json 配置 asrApiKey');
+    assert.equal(reqCount, 0, 'Must not send unauthenticated request to cloud ASR gateway');
+
+    // Empty key against self-hosted LAN Whisper endpoint must be allowed through
+    currentCfg = {
+      asrUrl: 'http://192.168.1.88:9000/v1/audio/transcriptions',
+      asrApiKey: ''
+    };
+    diagDict.start();
+    const lanRes = diagDict.stop();
+    assert.equal(lanRes.status, 'ok');
+    assert.equal(lanRes.text, '内网无鉴权转写成功');
+    assert.equal(reqCount, 1);
+
+    // Invalid key returning HTTP 401 must log upstream detail and return friendly 401 guidance
+    currentCfg = {
+      asrUrl: 'https://api.siliconflow.cn/v1/audio/transcriptions',
+      asrApiKey: 'Bearer sk-invalid-token'
+    };
+    mockStatus = 401;
+    mockBody = JSON.stringify({ error: { message: 'Invalid token' } });
+    diagDict.start();
+    const unauthRes = diagDict.stop();
+    assert.equal(unauthRes.status, 'error');
+    assert.equal(unauthRes.error, 'ASR 鉴权失败(401): 请检查 config.json 中 asrApiKey 是否有效');
+    assert(diagLogs.some(l => l.indexOf('Invalid token') >= 0), 'Expected upstream 401 detail in daemon error log');
+  }
 
   // 3. Dictation service + Core router tests (/start, /stop, /cancel, /health, proxy, items)
   const storage = createMemoryStorage('/mem/data');

@@ -13,9 +13,12 @@ export function createNodeTlsClient(opts: NodeTlsClientOptions): TlsClientPort {
 
   return {
     readConfig(): Partial<AirVoiceConfig> | null {
-      if (!fs.existsSync(configPath)) return null;
+      if (!fs.existsSync(configPath)) {
+        return opts.transport ? null : { asrUrl: 'http://127.0.0.1/node-offline-mock' };
+      }
       try {
-        return JSON.parse(fs.readFileSync(configPath, 'utf8')) as Partial<AirVoiceConfig>;
+        const raw = fs.readFileSync(configPath, 'utf8').replace(/^\uFEFF/, '');
+        return JSON.parse(raw) as Partial<AirVoiceConfig>;
       } catch {
         return null;
       }

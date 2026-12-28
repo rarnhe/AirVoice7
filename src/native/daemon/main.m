@@ -1164,17 +1164,56 @@ static NSData *DecodeChunkedBodyData(NSData *raw, BOOL *outComplete) {
 #pragma mark - Native TLS & Config Bridge Helpers
 
 - (id)readConfigObject {
-    NSData *data = [NSData dataWithContentsOfFile:@APP_CONFIG_FILE];
+    NSError *readErr = nil;
+    NSData *data = [NSData dataWithContentsOfFile:@APP_CONFIG_FILE options:0 error:&readErr];
     if (!data || data.length == 0) {
+        [self logMessage:[NSString stringWithFormat:@"Config diagnostic: unable to read %@ (%@)",
+                          @APP_CONFIG_FILE, readErr.localizedDescription ?: @"empty or missing"]];
         return [NSNull null];
     }
+
+    const uint8_t *rawBytes = (const uint8_t *)data.bytes;
+    if (data.length >= 3 && rawBytes[0] == 0xEF && rawBytes[1] == 0xBB && rawBytes[2] == 0xBF) {
+        data = [data subdataWithRange:NSMakeRange(3, data.length - 3)];
+    }
+    if (data.length == 0) {
+        [self logMessage:[NSString stringWithFormat:@"Config diagnostic: %@ contains only UTF-8 BOM", @APP_CONFIG_FILE]];
+        return [NSNull null];
+    }
+
     NSError *err = nil;
     id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:&err];
     if (err || ![obj isKindOfClass:[NSDictionary class]]) {
-        [self logMessage:[NSString stringWithFormat:@"Failed to parse %@: %@", @APP_CONFIG_FILE, err.localizedDescription ?: @"invalid JSON"]];
+        [self logMessage:[NSString stringWithFormat:@"Failed to parse %@: %@",
+                          @APP_CONFIG_FILE, err.localizedDescription ?: @"invalid JSON"]];
         return [NSNull null];
     }
-    return obj;
+
+    NSDictionary *rawDict = (NSDictionary *)obj;
+    NSMutableDictionary *cleaned = [NSMutableDictionary dictionaryWithCapacity:rawDict.count];
+    NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    for (id key in rawDict) {
+        id val = rawDict[key];
+        if ([val isKindOfClass:[NSString class]]) {
+            cleaned[key] = [(NSString *)val stringByTrimmingCharactersInSet:ws];
+        } else {
+            cleaned[key] = val;
+        }
+    }
+
+    NSString *asrKey = nil;
+    for (NSString *k in @[@"asrApiKey", @"asr_api_key", @"apiKey", @"api_key"]) {
+        id v = cleaned[k];
+        if ([v isKindOfClass:[NSString class]] && [(NSString *)v length] > 0) {
+            asrKey = (NSString *)v;
+            break;
+        }
+    }
+    if (!asrKey.length) {
+        [self logMessage:[NSString stringWithFormat:@"Config diagnostic (%@): asrApiKey is empty", @APP_CONFIG_FILE]];
+    }
+
+    return cleaned;
 }
 
 - (NSDictionary *)executeTlsRequestFromJSValue:(JSValue *)reqVal {

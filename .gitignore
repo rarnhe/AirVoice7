@@ -166,4 +166,7 @@ obj/
 *.ipa
 test_report.md
 .DS_Store
+config.json
+dist/config.json
+
 

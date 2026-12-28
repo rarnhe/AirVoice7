@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, openSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -16,10 +16,29 @@ function output(file: string, args: string[]): string {
   return r.stdout + r.stderr;
 }
 
+function loadLocalConfigForSync(): { sourcePath: string; shQuotedAsciiJson: string } | null {
+  const candidates = [join(dir, 'config.json'), join(dir, '..', 'config.json')];
+  const keyFields = ['asrApiKey', 'asr_api_key', 'apiKey', 'api_key', 'llmApiKey', 'llm_api_key'];
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    const raw = readFileSync(candidate, 'utf8').replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const hasNonEmptyKey = keyFields.some(k => typeof parsed[k] === 'string' && String(parsed[k]).trim().length > 0);
+    if (!hasNonEmptyKey) continue;
+    const asciiJson = JSON.stringify(parsed, null, 2).replace(
+      /[^\x09\x0A\x0D\x20-\x7E]/g,
+      ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')
+    );
+    const shQuotedAsciiJson = "'" + asciiJson.replace(/'/g, "'\\''") + "'";
+    return { sourcePath: candidate, shQuotedAsciiJson };
+  }
+  return null;
+}
+
 async function main(): Promise<void> {
   const mode = process.argv[2] ?? 'both';
   if (mode === '--help') {
-    console.log(`& "${process.execPath}" ".\\install-ipa-deb.ts" [both|ipa|deb]\n默认通过 USB 先安装 AirVoice7.ipa，再安装 DEB 并检查后台服务。`);
+    console.log(`& "${process.execPath}" ".\\install-ipa-deb.ts" [both|ipa|deb]\n默认通过 USB 先安装 AirVoice7.ipa，再安装 DEB 并检查后台服务（若存在本地 config.json 且含密钥则自动同步至设备）。`);
     return;
   }
   if (!['both', 'ipa', 'deb'].includes(mode)) throw new Error('模式必须为 both、ipa 或 deb');
@@ -37,6 +56,7 @@ async function main(): Promise<void> {
     if (!/Install:\s*Complete/i.test(log)) throw new Error('未收到 IPA 安装完成确认');
   }
   if (mode === 'ipa') return;
+  const localCfg = loadLocalConfigForSync();
   console.log('正在通过 USB 安装 DEB。如出现 SSH 密码提示，请在此终端输入 iPad 的 root 密码。');
 
   const port = '49227';
@@ -49,12 +69,24 @@ async function main(): Promise<void> {
     await delay(500);
     if (proxy.exitCode !== null) throw new Error('USB 端口转发启动失败');
     // SSH reads authentication prompts from the console and package bytes from stdin.
-    const remote = [
+    const remoteSteps = [
       'set -e', 'umask 077', 'pkg=$(mktemp /tmp/airvoice7.XXXXXX)',
       'trap \'rm -f "$pkg"\' EXIT', 'cat > "$pkg"', 'dpkg -i "$pkg"',
-      'dpkg-query -W -f=\'${Status}\\n\' com.local.airvoice7 | grep -Fx "install ok installed"',
-      'launchctl list | grep -F com.airvoice7.daemon'
-    ].join('; ');
+      'dpkg-query -W -f=\'${Status}\\n\' com.local.airvoice7 | grep -Fx "install ok installed"'
+    ];
+    if (localCfg) {
+      remoteSteps.push(
+        'mkdir -p /var/mobile/Library/AirVoice7',
+        'tmpcfg=$(mktemp /var/mobile/Library/AirVoice7/.config.XXXXXX)',
+        'printf "%s\\n" ' + localCfg.shQuotedAsciiJson + ' > "$tmpcfg"',
+        'chmod 0644 "$tmpcfg"',
+        'chown mobile:mobile "$tmpcfg" 2>/dev/null || true',
+        'mv -f "$tmpcfg" /var/mobile/Library/AirVoice7/config.json',
+        'chown mobile:mobile /var/mobile/Library/AirVoice7 /var/mobile/Library/AirVoice7/config.json 2>/dev/null || true'
+      );
+    }
+    remoteSteps.push('launchctl list | grep -F com.airvoice7.daemon');
+    const remote = remoteSteps.join('; ');
     const fd = openSync(deb, 'r');
     try {
       const result = spawnSync('ssh.exe', ['-T', '-p', port, '-o', 'HostKeyAlgorithms=+ssh-rsa',
@@ -63,6 +95,9 @@ async function main(): Promise<void> {
       if (result.error) throw result.error;
       if (result.status !== 0) throw new Error('SSH、DEB 安装或后台服务检查失败，请查看上方输出');
       console.log('DEB 已安装，launchctl 已列出后台服务。');
+      if (localCfg) {
+        console.log('已自动将本地密钥配置 (' + localCfg.sourcePath + ') 同步至 iPad /var/mobile/Library/AirVoice7/config.json (mobile:mobile)。');
+      }
     } finally { closeSync(fd); }
   } finally { proxy.kill(); }
 }

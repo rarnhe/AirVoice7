@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <objc/runtime.h>
 #include <AudioToolbox/AudioToolbox.h>
 #include <substrate.h>
@@ -13,7 +14,6 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
-#include <sys/select.h>
 #include <sys/time.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -44,12 +44,11 @@ static BOOL gIsSpringBoard = NO;
 static CFAbsoluteTime gLastToggleAt = 0;
 
 static AirVoiceTweakState gDictationState = AirVoiceTweakStateIdle;
+static BOOL gDismissingNativeUI = NO;
 static CFAbsoluteTime gLastMicActionAt = 0;
 static uint64_t gDictationEpoch = 0;
-static uint64_t gBannerEpoch = 0;
 static uint64_t gIpcSeq = 0;
 static dispatch_queue_t gNetQueue = nil;
-static UILabel *gStatusLabel = nil;
 
 // SpringBoard original IMPs
 static UIImage *(*orig_SBApplicationIcon_generateIconImage)(id, SEL, int) = NULL;
@@ -69,6 +68,12 @@ static void (*orig_UIDictationController_startDictationForFileAtURL)(id, SEL, id
 static void (*orig_UIDictationController_switchToDictationInputMode)(id, SEL) = NULL;
 static void (*orig_UIDictationController_stopDictation)(id, SEL) = NULL;
 static void (*orig_UIDictationController_cancelDictation)(id, SEL) = NULL;
+static void (*orig_UIDictationController_startConnectionForReason)(id, SEL, NSInteger) = NULL;
+static void (*orig_UIDictationController_startConnection)(id, SEL) = NULL;
+static void (*orig_UIDictationController_startConnectionForFileURL_mode)(id, SEL, id, id) = NULL;
+static void (*orig_UIDictationController_startConnectionForFileURL_mode_opts)(id, SEL, id, id, id) = NULL;
+static float (*orig_UIDictationController_audioLevelForFlamesView_arg)(id, SEL, id) = NULL;
+static float (*orig_UIDictationController_audioLevelForFlamesView)(id, SEL) = NULL;
 static BOOL (*orig_UIKeyboardImpl_shouldShowDictationKey)(id, SEL) = NULL;
 static void (*orig_UIKeyboardImpl_dismissKeyboard)(id, SEL) = NULL;
 
@@ -87,6 +92,10 @@ static void (*orig_UIKeyboardImpl_dismissKeyboard)(id, SEL) = NULL;
 - (void)reloadIconImage;
 - (void)reloadIconImagePurgingImageCache:(BOOL)purge;
 - (void)insertText:(NSString *)text;
+- (void)show;
+- (void)setState:(int)state;
+- (void)returnToKeyboard;
+- (void)finishReturnToKeyboard;
 @end
 
 typedef struct {
@@ -156,7 +165,7 @@ static int ConnectLoopback(int timeoutMs, int *outErrno) {
 __attribute__((noinline))
 static BOOL ParseResponseObj(id obj, NSString **outText, NSString **outError) {
     if (![obj isKindOfClass:[NSDictionary class]]) {
-        if (outError) *outError = @"响应无效";
+        if (outError) *outError = @"bad_json";
         return NO;
     }
     NSDictionary *d = (NSDictionary *)obj;
@@ -196,7 +205,7 @@ static BOOL SendPlistFallbackCommand(const char *cmd, int timeoutMs, NSString **
         }
         usleep(40000);
     }
-    if (outError) *outError = @"IPC超时";
+    if (outError) *outError = @"ipc_timeout";
     return NO;
 }
 
@@ -209,7 +218,7 @@ static BOOL SendLoopbackPost(const char *path, int timeoutMs, BOOL allowFallback
             if (SendPlistFallbackCommand(path + 1, timeoutMs, outText, outError)) return YES;
             if (outError && *outError) return NO;
         }
-        if (outError) *outError = (connErr == ECONNREFUSED ? @"服务未启动" : @"连接失败");
+        if (outError) *outError = (connErr == ECONNREFUSED ? @"daemon_down" : @"connect_err");
         return NO;
     }
 
@@ -217,7 +226,7 @@ static BOOL SendLoopbackPost(const char *path, int timeoutMs, BOOL allowFallback
     int reqLen = snprintf(req, sizeof(req), "POST %s HTTP/1.1\r\nHost: 127.0.0.1:18080\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", path);
     if (send(fd, req, (size_t)reqLen, 0) < reqLen) {
         close(fd);
-        if (outError) *outError = @"发送失败";
+        if (outError) *outError = @"send_err";
         return NO;
     }
 
@@ -231,14 +240,14 @@ static BOOL SendLoopbackPost(const char *path, int timeoutMs, BOOL allowFallback
     close(fd);
 
     if (len == 0) {
-        if (outError) *outError = (recvErr == EAGAIN || recvErr == EWOULDBLOCK) ? @"请求超时(15s)" : @"响应为空";
+        if (outError) *outError = (recvErr == EAGAIN || recvErr == EWOULDBLOCK) ? @"timeout_15s" : @"empty_resp";
         return NO;
     }
     buf[len] = '\0';
 
     char *sep = strstr(buf, "\r\n\r\n");
     if (!sep) {
-        if (outError) *outError = @"响应无效";
+        if (outError) *outError = @"bad_http";
         return NO;
     }
     char *body = sep + 4;
@@ -315,12 +324,22 @@ static void ToggleInPlace(void) {
 }
 
 static UIImage *hook_SBApplicationIcon_generateIconImage(id self, SEL _cmd, int format) {
-    if (IsTargetIcon(self) && IsAirVoiceEnabled()) {
+    UIImage *origImg = orig_SBApplicationIcon_generateIconImage(self, _cmd, format);
+    if (origImg && IsTargetIcon(self) && IsAirVoiceEnabled()) {
         NSString *name = ([UIScreen mainScreen].scale >= 2.0) ? @"Icon-On-76@2x.png" : @"Icon-On-76.png";
         UIImage *onImg = [UIImage imageWithContentsOfFile:[@APP_BUNDLE_PATH stringByAppendingPathComponent:name]];
-        if (onImg) return onImg;
+        if (onImg) {
+            CGSize sz = origImg.size;
+            CGRect rect = CGRectMake(0, 0, sz.width, sz.height);
+            UIGraphicsBeginImageContextWithOptions(sz, NO, origImg.scale);
+            [origImg drawInRect:rect];
+            [onImg drawInRect:rect blendMode:kCGBlendModeSourceIn alpha:1.0];
+            UIImage *masked = UIGraphicsGetImageFromCurrentImageContext();
+            UIGraphicsEndImageContext();
+            if (masked) return masked;
+        }
     }
-    return orig_SBApplicationIcon_generateIconImage(self, _cmd, format);
+    return origImg;
 }
 
 static void hook_SBApplicationIcon_launchFromLocation(id self, SEL _cmd, int location) {
@@ -344,48 +363,51 @@ static void hook_SBIconController_iconTapped(id self, SEL _cmd, id iconView) {
     orig_SBIconController_iconTapped(self, _cmd, iconView);
 }
 
-#pragma mark - Scheme A Floating Keyboard Status Pill & Safe Insertion
+#pragma mark - Native iOS 7 UIDictationView Driver & Safe Insertion
 
 __attribute__((noinline))
-static void ShowStatusBanner(NSString *text, NSTimeInterval autoDismissSeconds) {
-    uint64_t myEpoch = ++gBannerEpoch;
-    if (!text) {
-        if (gStatusLabel) gStatusLabel.hidden = YES;
-        return;
+static id ActiveDictationView(void) {
+    Class cls = NSClassFromString(@"UIDictationView");
+    if (!cls) return nil;
+    id view = [cls respondsToSelector:@selector(activeInstance)] ? [cls activeInstance] : nil;
+    if (!view && [cls respondsToSelector:@selector(sharedInstance)]) view = [cls sharedInstance];
+    return view;
+}
+
+__attribute__((noinline))
+static void SetNativeDictationViewState(int state, BOOL showIfNeeded) {
+    id dictView = ActiveDictationView();
+    if (!dictView) return;
+    if (showIfNeeded && [dictView respondsToSelector:@selector(show)]) {
+        [dictView show];
+    }
+    if ([dictView respondsToSelector:@selector(setState:)]) {
+        [dictView setState:state];
+    }
+}
+
+__attribute__((noinline))
+static void DismissNativeDictationUI(void) {
+    if (gDismissingNativeUI) return;
+    gDismissingNativeUI = YES;
+
+    id dictView = ActiveDictationView();
+    if (dictView) {
+        if ([dictView respondsToSelector:@selector(setState:)]) [dictView setState:0];
+        if ([dictView respondsToSelector:@selector(returnToKeyboard)]) {
+            [dictView returnToKeyboard];
+        } else if ([dictView respondsToSelector:@selector(finishReturnToKeyboard)]) {
+            [dictView finishReturnToKeyboard];
+        }
     }
 
-    UIView *kbdView = (UIView *)[NSClassFromString(@"UIKeyboardImpl") activeInstance];
-    UIWindow *win = ([kbdView isKindOfClass:[UIView class]] ? kbdView.window : nil) ?: [UIApplication sharedApplication].keyWindow;
-    if (!win) return;
-
-    if (!gStatusLabel) {
-        UILabel *lbl = [[UILabel alloc] init];
-        lbl.userInteractionEnabled = NO;
-        lbl.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.86];
-        lbl.textColor = [UIColor whiteColor];
-        lbl.font = [UIFont systemFontOfSize:13.0];
-        lbl.textAlignment = NSTextAlignmentCenter;
-        lbl.layer.cornerRadius = 14.0;
-        lbl.clipsToBounds = YES;
-        gStatusLabel = lbl;
+    if (orig_UIDictationController_cancelDictation) {
+        Class dictCls = NSClassFromString(@"UIDictationController");
+        id ctrl = (dictCls && [dictCls respondsToSelector:@selector(sharedInstance)]) ? [dictCls sharedInstance] : nil;
+        if (ctrl) orig_UIDictationController_cancelDictation(ctrl, @selector(cancelDictation));
     }
 
-    [win addSubview:gStatusLabel];
-    gStatusLabel.text = text;
-
-    CGSize winSize = win.bounds.size;
-    CGFloat w = MIN(264.0, winSize.width - 32.0);
-    CGFloat kbdH = ([kbdView isKindOfClass:[UIView class]] && kbdView.window == win) ? kbdView.bounds.size.height : 0.0;
-    CGFloat topY = (kbdH > 40.0 && kbdH < winSize.height - 60.0) ? (winSize.height - kbdH) : (winSize.height - 220.0);
-    gStatusLabel.frame = CGRectMake((winSize.width - w) * 0.5, MAX(24.0, topY - 36.0), w, 28.0);
-    gStatusLabel.hidden = NO;
-
-    if (autoDismissSeconds > 0.0) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(autoDismissSeconds * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            if (gBannerEpoch == myEpoch && gStatusLabel) gStatusLabel.hidden = YES;
-        });
-    }
+    gDismissingNativeUI = NO;
 }
 
 #pragma mark - Dictation State Machine
@@ -395,14 +417,14 @@ static void HandleCancelDictation(void) {
     if (gDictationState == AirVoiceTweakStateIdle) return;
     gDictationEpoch++;
     gDictationState = AirVoiceTweakStateIdle;
-    ShowStatusBanner(nil, 0.0);
+    DismissNativeDictationUI();
     dispatch_async(AirVoiceNetQueue(), ^{
         SendLoopbackPost("/cancel", 2000, YES, nil, nil);
     });
 }
 
 __attribute__((noinline))
-static void DispatchVoiceOp(const char *path, int timeoutMs, BOOL isStop, NSString *errFallback) {
+static void DispatchVoiceOp(const char *path, int timeoutMs, BOOL isStop) {
     uint64_t myEpoch = ++gDictationEpoch;
     dispatch_async(AirVoiceNetQueue(), ^{
         NSString *text = nil;
@@ -412,16 +434,14 @@ static void DispatchVoiceOp(const char *path, int timeoutMs, BOOL isStop, NSStri
         dispatch_async(dispatch_get_main_queue(), ^{
             if (myEpoch != gDictationEpoch) return;
             gDictationState = AirVoiceTweakStateIdle;
+            DismissNativeDictationUI();
             if (ok) {
                 if (text.length > 0) {
-                    ShowStatusBanner(nil, 0.0);
                     id kbd = [NSClassFromString(@"UIKeyboardImpl") activeInstance];
                     if ([kbd respondsToSelector:@selector(insertText:)]) [kbd insertText:text];
-                } else {
-                    ShowStatusBanner(@"! 未检测到语音", 1.5);
                 }
             } else {
-                ShowStatusBanner(err.length ? [@"⚠ " stringByAppendingString:err] : errFallback, 1.8);
+                NSLog(@"[AirVoiceTweak] %s err=%@", path, err ?: @"unknown");
             }
         });
     });
@@ -431,8 +451,8 @@ __attribute__((noinline))
 static void HandleStopDictation(void) {
     if (gDictationState != AirVoiceTweakStateRecording) return;
     gDictationState = AirVoiceTweakStateProcessing;
-    ShowStatusBanner(@"✦ 识别思考中...", 0.0);
-    DispatchVoiceOp("/stop", 15000, YES, @"⚠ 识别失败");
+    SetNativeDictationViewState(3, NO); // Native thinking/recognizing animation
+    DispatchVoiceOp("/stop", 15000, YES);
 }
 
 __attribute__((noinline))
@@ -448,8 +468,8 @@ static void HandleStartOrToggleDictation(void) {
     if (gDictationState == AirVoiceTweakStateProcessing) return;
 
     gDictationState = AirVoiceTweakStateRecording;
-    ShowStatusBanner(@"● 正在聆听...（再次点击麦克风结束）", 0.0);
-    DispatchVoiceOp("/start", 3000, NO, @"⚠ 无法启动录音");
+    SetNativeDictationViewState(2, YES); // Native listening waveform animation
+    DispatchVoiceOp("/start", 3000, NO);
 }
 
 #pragma mark - UIDictationController & UIKeyboardImpl Hooks
@@ -497,7 +517,13 @@ static void hook_UIDictationController_switchToDictationInputMode(id self, SEL _
         if (orig_UIDictationController_switchToDictationInputMode) orig_UIDictationController_switchToDictationInputMode(self, _cmd);
         return;
     }
-    HandleStartOrToggleDictation();
+    if (gDictationState == AirVoiceTweakStateIdle) {
+        HandleStartOrToggleDictation();
+        if (orig_UIDictationController_switchToDictationInputMode) orig_UIDictationController_switchToDictationInputMode(self, _cmd);
+        SetNativeDictationViewState(2, YES);
+    } else {
+        HandleStartOrToggleDictation();
+    }
 }
 static void hook_UIDictationController_stopDictation(id self, SEL _cmd) {
     if (!IsAirVoiceEnabled() && gDictationState == AirVoiceTweakStateIdle) {
@@ -510,11 +536,42 @@ static void hook_UIDictationController_stopDictation(id self, SEL _cmd) {
     HandleStopDictation();
 }
 static void hook_UIDictationController_cancelDictation(id self, SEL _cmd) {
-    if (!IsAirVoiceEnabled() && gDictationState == AirVoiceTweakStateIdle) {
+    if (gDismissingNativeUI || (!IsAirVoiceEnabled() && gDictationState == AirVoiceTweakStateIdle)) {
         if (orig_UIDictationController_cancelDictation) orig_UIDictationController_cancelDictation(self, _cmd);
         return;
     }
     HandleCancelDictation();
+}
+static void hook_UIDictationController_startConnectionForReason(id self, SEL _cmd, NSInteger reason) {
+    if (IsAirVoiceEnabled()) return;
+    if (orig_UIDictationController_startConnectionForReason) orig_UIDictationController_startConnectionForReason(self, _cmd, reason);
+}
+static void hook_UIDictationController_startConnection(id self, SEL _cmd) {
+    if (IsAirVoiceEnabled()) return;
+    if (orig_UIDictationController_startConnection) orig_UIDictationController_startConnection(self, _cmd);
+}
+static void hook_UIDictationController_startConnectionForFileURL_mode(id self, SEL _cmd, id url, id mode) {
+    if (IsAirVoiceEnabled()) return;
+    if (orig_UIDictationController_startConnectionForFileURL_mode) orig_UIDictationController_startConnectionForFileURL_mode(self, _cmd, url, mode);
+}
+static void hook_UIDictationController_startConnectionForFileURL_mode_opts(id self, SEL _cmd, id url, id mode, id opts) {
+    if (IsAirVoiceEnabled()) return;
+    if (orig_UIDictationController_startConnectionForFileURL_mode_opts) orig_UIDictationController_startConnectionForFileURL_mode_opts(self, _cmd, url, mode, opts);
+}
+__attribute__((noinline))
+static float DynamicAudioLevel(void) {
+    double t = CFAbsoluteTimeGetCurrent() * 2.5;
+    double f = t - (double)(long)t;
+    double tri = (f < 0.5) ? (f * 2.0) : (2.0 - f * 2.0);
+    return 0.22f + 0.35f * (float)tri;
+}
+static float hook_UIDictationController_audioLevelForFlamesView_arg(id self, SEL _cmd, id view) {
+    if (IsAirVoiceEnabled() && gDictationState == AirVoiceTweakStateRecording) return DynamicAudioLevel();
+    return orig_UIDictationController_audioLevelForFlamesView_arg ? orig_UIDictationController_audioLevelForFlamesView_arg(self, _cmd, view) : 0.0f;
+}
+static float hook_UIDictationController_audioLevelForFlamesView(id self, SEL _cmd) {
+    if (IsAirVoiceEnabled() && gDictationState == AirVoiceTweakStateRecording) return DynamicAudioLevel();
+    return orig_UIDictationController_audioLevelForFlamesView ? orig_UIDictationController_audioLevelForFlamesView(self, _cmd) : 0.0f;
 }
 static void hook_UIKeyboardImpl_dismissKeyboard(id self, SEL _cmd) {
     if (gDictationState != AirVoiceTweakStateIdle) HandleCancelDictation();
@@ -534,7 +591,13 @@ static const AirVoiceHookSpec kDictHooks[] = {
     { "startDictationForFileAtURL:", (IMP)hook_UIDictationController_startDictationForFileAtURL, (IMP *)&orig_UIDictationController_startDictationForFileAtURL, NO },
     { "switchToDictationInputMode", (IMP)hook_UIDictationController_switchToDictationInputMode, (IMP *)&orig_UIDictationController_switchToDictationInputMode, NO },
     { "stopDictation", (IMP)hook_UIDictationController_stopDictation, (IMP *)&orig_UIDictationController_stopDictation, NO },
-    { "cancelDictation", (IMP)hook_UIDictationController_cancelDictation, (IMP *)&orig_UIDictationController_cancelDictation, NO }
+    { "cancelDictation", (IMP)hook_UIDictationController_cancelDictation, (IMP *)&orig_UIDictationController_cancelDictation, NO },
+    { "startConnectionForReason:", (IMP)hook_UIDictationController_startConnectionForReason, (IMP *)&orig_UIDictationController_startConnectionForReason, NO },
+    { "startConnection", (IMP)hook_UIDictationController_startConnection, (IMP *)&orig_UIDictationController_startConnection, NO },
+    { "startConnectionForFileAtURL:forInputModeIdentifier:", (IMP)hook_UIDictationController_startConnectionForFileURL_mode, (IMP *)&orig_UIDictationController_startConnectionForFileURL_mode, NO },
+    { "startConnectionForFileAtURL:forInputModeIdentifier:additionalOptions:", (IMP)hook_UIDictationController_startConnectionForFileURL_mode_opts, (IMP *)&orig_UIDictationController_startConnectionForFileURL_mode_opts, NO },
+    { "audioLevelForFlamesView:", (IMP)hook_UIDictationController_audioLevelForFlamesView_arg, (IMP *)&orig_UIDictationController_audioLevelForFlamesView_arg, NO },
+    { "audioLevelForFlamesView", (IMP)hook_UIDictationController_audioLevelForFlamesView, (IMP *)&orig_UIDictationController_audioLevelForFlamesView, NO }
 };
 
 static const AirVoiceHookSpec kKbdHooks[] = {
