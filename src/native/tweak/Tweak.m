@@ -182,18 +182,21 @@ static BOOL ParseResponseObj(id obj, const char *path, NSString **outText) {
 __attribute__((noinline))
 static BOOL SendPlistFallbackCommand(const char *cmd, int timeoutMs, NSString **outText) {
     uint64_t seq = ++gIpcSeq;
-    char xml[200];
+    char xml[224];
     int xmlLen = snprintf(xml, sizeof(xml),
-        "<plist version=\"1.0\"><dict>"
+        "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>"
         "<key>cmd</key><string>%s</string>"
         "<key>seq</key><integer>%llu</integer>"
         "</dict></plist>",
         cmd, (unsigned long long)seq);
-    int pfd = open(AIRVOICE_IPC_CMD_PLIST, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int pfd = open(AIRVOICE_IPC_CMD_TMP, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (pfd < 0) return NO;
     ssize_t wn = write(pfd, xml, (size_t)xmlLen);
     close(pfd);
-    if (wn != xmlLen) return NO;
+    if (wn != xmlLen || rename(AIRVOICE_IPC_CMD_TMP, AIRVOICE_IPC_CMD_PLIST) != 0) {
+        unlink(AIRVOICE_IPC_CMD_TMP);
+        return NO;
+    }
     notify_post(AIRVOICE_NOTIFY_IPC_CMD);
     if (cmd[0] == 'c') return YES;
 
@@ -249,7 +252,7 @@ static BOOL SendLoopbackPost(const char *path, int timeoutMs, BOOL allowFallback
 
 #pragma mark - SpringBoard Headless Dual-State Icon & Lockscreen
 
-static BOOL IsTargetIcon(id icon) {
+static BOOL IsTargetIcon(__unsafe_unretained id icon) {
     NSString *bid = nil;
     if ([icon respondsToSelector:@selector(applicationBundleID)]) bid = [icon applicationBundleID];
     else if ([icon respondsToSelector:@selector(leafIdentifier)]) bid = [icon leafIdentifier];
@@ -308,7 +311,7 @@ static void ToggleInPlace(void) {
     });
 }
 
-static UIImage *hook_SBApplicationIcon_generateIconImage(id self, SEL _cmd, int format) {
+static UIImage *hook_SBApplicationIcon_generateIconImage(__unsafe_unretained id self, SEL _cmd, int format) {
     UIImage *origImg = orig_SBApplicationIcon_generateIconImage(self, _cmd, format);
     if (origImg && IsTargetIcon(self) && IsAirVoiceEnabled()) {
         NSString *imgPath = ([UIScreen mainScreen].scale >= 2.0)
@@ -328,7 +331,7 @@ static UIImage *hook_SBApplicationIcon_generateIconImage(id self, SEL _cmd, int 
     return origImg;
 }
 
-static void hook_SBIconController_iconTapped(id self, SEL _cmd, id iconView) {
+static void hook_SBIconController_iconTapped(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id iconView) {
     BOOL editing = [self respondsToSelector:@selector(isEditing)] ? [self isEditing] : NO;
     id icon = [iconView respondsToSelector:@selector(icon)] ? [iconView icon] : nil;
     if (!editing && IsTargetIcon(icon)) {
@@ -374,8 +377,7 @@ static void CancelBackgroundRecordingOnly(void) {
 }
 
 __attribute__((noinline))
-static void DispatchAFVoiceOp(id conn, const char *path, int timeoutMs, BOOL isStop) {
-    uint64_t myEpoch = ++gDictationEpoch;
+static void DispatchAFVoiceOp(id conn, const char *path, int timeoutMs, BOOL isStop, uint64_t myEpoch) {
     dispatch_async(AirVoiceNetQueue(), ^{
         NSString *text = nil;
         BOOL ok = SendLoopbackPost(path, timeoutMs, YES, &text);
@@ -401,23 +403,24 @@ static void HandleAFStartSpeech(id conn) {
     gLastMicActionAt = now;
 
     gDictationState = AirVoiceTweakStateRecording;
+    uint64_t myEpoch = ++gDictationEpoch;
     PlayDictationSound(0);
-    uint64_t myEpoch = gDictationEpoch;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (myEpoch != gDictationEpoch || gDictationState != AirVoiceTweakStateRecording) return;
         NotifyDelegate1(conn, @selector(dictationConnectionSpeechRecordingWillBegin:));
         NotifyDelegate1(conn, @selector(dictationConnectionSpeechRecordingDidBegin:));
     });
-    DispatchAFVoiceOp(conn, "/start", 3000, NO);
+    DispatchAFVoiceOp(conn, "/start", 3000, NO, myEpoch);
 }
 
 __attribute__((noinline))
 static void HandleAFStopSpeech(id conn) {
     if (gDictationState != AirVoiceTweakStateRecording) return;
     gDictationState = AirVoiceTweakStateProcessing;
+    uint64_t myEpoch = ++gDictationEpoch;
     PlayDictationSound(1);
     NotifyDelegate1(conn, @selector(dictationConnectionSpeechRecordingDidEnd:));
-    DispatchAFVoiceOp(conn, "/stop", 20000, YES);
+    DispatchAFVoiceOp(conn, "/stop", 20000, YES, myEpoch);
 }
 
 __attribute__((noinline))
@@ -428,7 +431,7 @@ static void HandleAFCancelSpeech(id conn) {
     DismissDictationViewCleanly(conn);
 }
 
-#pragma mark - Unified Table-Driven Safe Hook Installation
+#pragma mark - Unified Table-Driven Safe Hook Installation (Strict Exact-Arity)
 
 typedef struct {
     const char *selName;
@@ -446,6 +449,7 @@ typedef struct {
 static AirVoiceDynSlot gDynSlots[28];
 static size_t gDynSlotCount = 0;
 
+__attribute__((noinline))
 static AirVoiceDynSlot *FindDynSlot(SEL sel, uint8_t minTag, uint8_t maxTag) {
     for (size_t i = 0; i < gDynSlotCount; i++) {
         if (gDynSlots[i].sel == sel && gDynSlots[i].tag >= minTag && gDynSlots[i].tag <= maxTag) {
@@ -455,14 +459,20 @@ static AirVoiceDynSlot *FindDynSlot(SEL sel, uint8_t minTag, uint8_t maxTag) {
     return NULL;
 }
 
-static BOOL hook_BoolWhenEnabled(id self, SEL _cmd, id arg) {
+static BOOL hook_Bool0(__unsafe_unretained id self, SEL _cmd) {
     uint8_t clsTag = class_isMetaClass(object_getClass(self)) ? 1 : 0;
     AirVoiceDynSlot *slot = FindDynSlot(_cmd, clsTag, clsTag ? 1 : 2);
     if (IsAirVoiceEnabled()) return (slot && slot->tag == 2) ? NO : YES;
+    return (slot && slot->orig) ? ((BOOL (*)(id, SEL))slot->orig)(self, _cmd) : NO;
+}
+
+static BOOL hook_Bool1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id arg) {
+    if (IsAirVoiceEnabled()) return YES;
+    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 1, 1);
     return (slot && slot->orig) ? ((BOOL (*)(id, SEL, id))slot->orig)(self, _cmd, arg) : NO;
 }
 
-static float hook_AudioLevel(id self, SEL _cmd, id view) {
+static float hook_AudioLevel0(__unsafe_unretained id self, SEL _cmd) {
     AirVoiceDynSlot *slot = FindDynSlot(_cmd, 3, 5);
     if (IsRecordingActive()) {
         float w = TriangleWave01();
@@ -470,20 +480,44 @@ static float hook_AudioLevel(id self, SEL _cmd, id view) {
         if (slot && slot->tag == 4) return -22.0f + 20.0f * w;
         return 0.22f + 0.50f * w;
     }
+    return (slot && slot->orig) ? ((float (*)(id, SEL))slot->orig)(self, _cmd) : 0.0f;
+}
+
+static float hook_AudioLevel1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id view) {
+    if (IsRecordingActive()) return 0.22f + 0.50f * TriangleWave01();
+    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 5, 5);
     return (slot && slot->orig) ? ((float (*)(id, SEL, id))slot->orig)(self, _cmd, view) : 0.0f;
 }
 
-static void hook_AFVoid(id self, SEL _cmd, id arg) {
+static void hook_AFVoid0(__unsafe_unretained id self, SEL _cmd) {
     AirVoiceDynSlot *slot = FindDynSlot(_cmd, 6, 8);
     if (IsAirVoiceEnabled() || gDictationState != AirVoiceTweakStateIdle) {
         if (slot && slot->tag == 7) HandleAFStopSpeech(self);
         else if (slot && slot->tag == 8) HandleAFCancelSpeech(self);
         return;
     }
+    if (slot && slot->orig) ((void (*)(id, SEL))slot->orig)(self, _cmd);
+}
+
+static void hook_AFVoid1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id arg) {
+    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 6, 7);
+    if (IsAirVoiceEnabled() || gDictationState != AirVoiceTweakStateIdle) {
+        if (slot && slot->tag == 7) HandleAFStopSpeech(self);
+        return;
+    }
     if (slot && slot->orig) ((void (*)(id, SEL, id))slot->orig)(self, _cmd, arg);
 }
 
-static void hook_AFStart(id self, SEL _cmd, id a, id b, id c) {
+static void hook_AFStart2(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id a, __unsafe_unretained id b) {
+    if (!IsAirVoiceEnabled()) {
+        AirVoiceDynSlot *slot = FindDynSlot(_cmd, 9, 9);
+        if (slot && slot->orig) ((void (*)(id, SEL, id, id))slot->orig)(self, _cmd, a, b);
+        return;
+    }
+    HandleAFStartSpeech(self);
+}
+
+static void hook_AFStart3(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id a, __unsafe_unretained id b, __unsafe_unretained id c) {
     if (!IsAirVoiceEnabled()) {
         AirVoiceDynSlot *slot = FindDynSlot(_cmd, 9, 9);
         if (slot && slot->orig) ((void (*)(id, SEL, id, id, id))slot->orig)(self, _cmd, a, b, c);
@@ -494,13 +528,19 @@ static void hook_AFStart(id self, SEL _cmd, id a, id b, id c) {
 
 static void InstallAssistantServicesHooksOnce(void);
 
-static void hook_DictEntryVoid(id self, SEL _cmd) {
+static void hook_DictEntryVoid(__unsafe_unretained id self, SEL _cmd) {
     InstallAssistantServicesHooksOnce();
     AirVoiceDynSlot *slot = FindDynSlot(_cmd, 10, 10);
     if (slot && slot->orig) ((void (*)(id, SEL))slot->orig)(self, _cmd);
 }
 
-static void hook_SBLaunch(id self, SEL _cmd, int loc, id ctx) {
+static void hook_SBLaunch1(__unsafe_unretained id self, SEL _cmd, int loc) {
+    if (IsTargetIcon(self)) { ToggleInPlace(); return; }
+    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 11, 11);
+    if (slot && slot->orig) ((void (*)(id, SEL, int))slot->orig)(self, _cmd, loc);
+}
+
+static void hook_SBLaunch2(__unsafe_unretained id self, SEL _cmd, int loc, __unsafe_unretained id ctx) {
     if (IsTargetIcon(self)) { ToggleInPlace(); return; }
     AirVoiceDynSlot *slot = FindDynSlot(_cmd, 11, 11);
     if (slot && slot->orig) ((void (*)(id, SEL, int, id))slot->orig)(self, _cmd, loc, ctx);
@@ -528,22 +568,22 @@ static void ApplyHooks(Class cls, const AirVoiceHookSpec *specs, size_t count) {
 }
 
 static const AirVoiceHookSpec kAFPrefHooks[] = {
-    { "dictationIsEnabled", (IMP)hook_BoolWhenEnabled, NULL, 0 }
+    { "dictationIsEnabled", (IMP)hook_Bool0, NULL, 0 }
 };
 
 static const AirVoiceHookSpec kAFConnHooks[] = {
-    { "dictationIsEnabled", (IMP)hook_BoolWhenEnabled, NULL, 1 },
-    { "dictationIsSupportedForLanguageCode:", (IMP)hook_BoolWhenEnabled, NULL, 1 },
-    { "averagePower", (IMP)hook_AudioLevel, NULL, 3 },
-    { "peakPower", (IMP)hook_AudioLevel, NULL, 4 },
-    { "preheat", (IMP)hook_AFVoid, NULL, 6 },
-    { "preheatWithRecordDeviceIdentifier:", (IMP)hook_AFVoid, NULL, 6 },
-    { "stopSpeech", (IMP)hook_AFVoid, NULL, 7 },
-    { "stopSpeechWithOptions:", (IMP)hook_AFVoid, NULL, 7 },
-    { "cancelSpeech", (IMP)hook_AFVoid, NULL, 8 },
-    { "startDictationWithLanguageCode:options:", (IMP)hook_AFStart, NULL, 9 },
-    { "startDictationWithLanguageCode:options:speechOptions:", (IMP)hook_AFStart, NULL, 9 },
-    { "startDictationWithSpeechFileAtURL:options:forLanguage:", (IMP)hook_AFStart, NULL, 9 }
+    { "dictationIsEnabled", (IMP)hook_Bool0, NULL, 1 },
+    { "dictationIsSupportedForLanguageCode:", (IMP)hook_Bool1, NULL, 1 },
+    { "averagePower", (IMP)hook_AudioLevel0, NULL, 3 },
+    { "peakPower", (IMP)hook_AudioLevel0, NULL, 4 },
+    { "preheat", (IMP)hook_AFVoid0, NULL, 6 },
+    { "preheatWithRecordDeviceIdentifier:", (IMP)hook_AFVoid1, NULL, 6 },
+    { "stopSpeech", (IMP)hook_AFVoid0, NULL, 7 },
+    { "stopSpeechWithOptions:", (IMP)hook_AFVoid1, NULL, 7 },
+    { "cancelSpeech", (IMP)hook_AFVoid0, NULL, 8 },
+    { "startDictationWithLanguageCode:options:", (IMP)hook_AFStart2, NULL, 9 },
+    { "startDictationWithLanguageCode:options:speechOptions:", (IMP)hook_AFStart3, NULL, 9 },
+    { "startDictationWithSpeechFileAtURL:options:forLanguage:", (IMP)hook_AFStart3, NULL, 9 }
 };
 
 __attribute__((noinline))
@@ -560,27 +600,27 @@ static void InstallAssistantServicesHooksOnce(void) {
 
 #pragma mark - UIDictationController & UIKeyboardImpl Hooks (Pass-through UI)
 
-static BOOL hook_UIDictationController_supportsInputMode_error(id self, SEL _cmd, id mode, NSError * __autoreleasing *err) {
+static BOOL hook_UIDictationController_supportsInputMode_error(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id mode, NSError * __autoreleasing *err) {
     if (IsAirVoiceEnabled()) { if (err) *err = nil; return YES; }
     return orig_UIDictationController_supportsInputMode_error ? orig_UIDictationController_supportsInputMode_error(self, _cmd, mode, err) : NO;
 }
-static id hook_UIDictationController_dictationConnection(id self, SEL _cmd) {
+static id hook_UIDictationController_dictationConnection(__unsafe_unretained id self, SEL _cmd) {
     InstallAssistantServicesHooksOnce();
     return orig_UIDictationController_dictationConnection ? orig_UIDictationController_dictationConnection(self, _cmd) : nil;
 }
-static void hook_UIKeyboardImpl_dismissKeyboard(id self, SEL _cmd) {
+static void hook_UIKeyboardImpl_dismissKeyboard(__unsafe_unretained id self, SEL _cmd) {
     CancelBackgroundRecordingOnly();
     if (orig_UIKeyboardImpl_dismissKeyboard) orig_UIKeyboardImpl_dismissKeyboard(self, _cmd);
 }
 
 static const AirVoiceHookSpec kDictHooks[] = {
-    { "isEnabled", (IMP)hook_BoolWhenEnabled, NULL, 1 },
-    { "dictationIsFunctional", (IMP)hook_BoolWhenEnabled, NULL, 1 },
-    { "fetchCurrentInputModeSupportsDictation", (IMP)hook_BoolWhenEnabled, NULL, 1 },
-    { "dictationEnabled", (IMP)hook_BoolWhenEnabled, NULL, 0 },
-    { "disabledDueToTelephonyActivity", (IMP)hook_BoolWhenEnabled, NULL, 2 },
-    { "audioLevelForFlamesView", (IMP)hook_AudioLevel, NULL, 5 },
-    { "audioLevelForFlamesView:", (IMP)hook_AudioLevel, NULL, 5 },
+    { "isEnabled", (IMP)hook_Bool0, NULL, 1 },
+    { "dictationIsFunctional", (IMP)hook_Bool0, NULL, 1 },
+    { "fetchCurrentInputModeSupportsDictation", (IMP)hook_Bool0, NULL, 1 },
+    { "dictationEnabled", (IMP)hook_Bool0, NULL, 0 },
+    { "disabledDueToTelephonyActivity", (IMP)hook_Bool0, NULL, 2 },
+    { "audioLevelForFlamesView", (IMP)hook_AudioLevel0, NULL, 5 },
+    { "audioLevelForFlamesView:", (IMP)hook_AudioLevel1, NULL, 5 },
     { "startDictation", (IMP)hook_DictEntryVoid, NULL, 10 },
     { "switchToDictationInputMode", (IMP)hook_DictEntryVoid, NULL, 10 },
     { "supportsInputMode:error:", (IMP)hook_UIDictationController_supportsInputMode_error, (IMP *)&orig_UIDictationController_supportsInputMode_error, 0 },
@@ -588,13 +628,13 @@ static const AirVoiceHookSpec kDictHooks[] = {
 };
 
 static const AirVoiceHookSpec kKbdHooks[] = {
-    { "shouldShowDictationKey", (IMP)hook_BoolWhenEnabled, NULL, 0 },
+    { "shouldShowDictationKey", (IMP)hook_Bool0, NULL, 0 },
     { "dismissKeyboard", (IMP)hook_UIKeyboardImpl_dismissKeyboard, (IMP *)&orig_UIKeyboardImpl_dismissKeyboard, 0 }
 };
 
 static const AirVoiceHookSpec kAppIconHooks[] = {
-    { "launchFromLocation:", (IMP)hook_SBLaunch, NULL, 11 },
-    { "launchFromLocation:context:", (IMP)hook_SBLaunch, NULL, 11 },
+    { "launchFromLocation:", (IMP)hook_SBLaunch1, NULL, 11 },
+    { "launchFromLocation:context:", (IMP)hook_SBLaunch2, NULL, 11 },
     { "generateIconImage:", (IMP)hook_SBApplicationIcon_generateIconImage, (IMP *)&orig_SBApplicationIcon_generateIconImage, 0 }
 };
 
