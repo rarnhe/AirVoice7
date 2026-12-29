@@ -40,7 +40,6 @@ static int gTweakActiveToken = NOTIFY_TOKEN_INVALID;
 static int gStateWatchToken = NOTIFY_TOKEN_INVALID;
 static int gLockWatchToken = NOTIFY_TOKEN_INVALID;
 
-static BOOL gIsSpringBoard = NO;
 static CFAbsoluteTime gLastToggleAt = 0;
 
 static AirVoiceTweakState gDictationState = AirVoiceTweakStateIdle;
@@ -128,7 +127,7 @@ static BOOL IsAirVoiceEnabled(void) {
     uint64_t s = 0;
     if (gStateSyncToken != NOTIFY_TOKEN_INVALID && notify_get_state(gStateSyncToken, &s) == NOTIFY_STATUS_OK) return s != 0;
     if (gToggleToken != NOTIFY_TOKEN_INVALID && notify_get_state(gToggleToken, &s) == NOTIFY_STATUS_OK) return s != 0;
-    return gIsSpringBoard ? ReadDiskState() : NO;
+    return NO;
 }
 
 __attribute__((noinline))
@@ -182,9 +181,9 @@ static BOOL ParseResponseObj(id obj, const char *path, NSString **outText) {
 __attribute__((noinline))
 static BOOL SendPlistFallbackCommand(const char *cmd, int timeoutMs, NSString **outText) {
     uint64_t seq = ++gIpcSeq;
-    char xml[224];
+    char xml[200];
     int xmlLen = snprintf(xml, sizeof(xml),
-        "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>"
+        "<plist version=\"1.0\"><dict>"
         "<key>cmd</key><string>%s</string>"
         "<key>seq</key><integer>%llu</integer>"
         "</dict></plist>",
@@ -212,42 +211,36 @@ static BOOL SendPlistFallbackCommand(const char *cmd, int timeoutMs, NSString **
 
 __attribute__((noinline))
 static BOOL SendLoopbackPost(const char *path, int timeoutMs, BOOL allowFallback, NSString **outText) {
-    int connErr = 0;
-    int fd = ConnectLoopback(timeoutMs, &connErr);
+    int errCode = 0;
+    int fd = ConnectLoopback(timeoutMs, &errCode);
     if (fd < 0) {
-        if (allowFallback && (connErr == EACCES || connErr == EPERM)) {
+        if (allowFallback && (errCode == EACCES || errCode == EPERM)) {
             return SendPlistFallbackCommand(path + 1, timeoutMs, outText);
         }
-        NSLog(@"[AVT] %s conn=%d", path, connErr);
-        return NO;
-    }
-
-    char req[128];
-    int reqLen = snprintf(req, sizeof(req), "POST %s HTTP/1.1\r\nHost: 127.0.0.1:18080\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", path);
-    if (send(fd, req, (size_t)reqLen, 0) < reqLen) {
+    } else {
+        char req[112];
+        int reqLen = snprintf(req, sizeof(req), "POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", path);
+        ssize_t sn = send(fd, req, (size_t)reqLen, 0);
+        char buf[8192];
+        size_t len = 0;
+        ssize_t n = 0;
+        if (sn == reqLen) {
+            while (len < sizeof(buf) - 1 && (n = recv(fd, buf + len, sizeof(buf) - 1 - len, 0)) > 0) len += (size_t)n;
+        }
+        errCode = (sn != reqLen || n < 0) ? errno : 0;
         close(fd);
-        return NO;
-    }
 
-    char buf[8192];
-    size_t len = 0;
-    ssize_t n;
-    while (len < sizeof(buf) - 1 && (n = recv(fd, buf + len, sizeof(buf) - 1 - len, 0)) > 0) {
-        len += (size_t)n;
+        char *sep = (len > 0) ? (buf[len] = '\0', strstr(buf, "\r\n\r\n")) : NULL;
+        if (sep) {
+            char *body = sep + 4;
+            id obj = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytesNoCopy:body length:len - (size_t)(body - buf) freeWhenDone:NO]
+                                                     options:0
+                                                       error:nil];
+            return ParseResponseObj(obj, path, outText);
+        }
     }
-    int recvErr = (n < 0) ? errno : 0;
-    close(fd);
-
-    char *sep = (len > 0) ? (buf[len] = '\0', strstr(buf, "\r\n\r\n")) : NULL;
-    if (!sep) {
-        NSLog(@"[AVT] %s recv=%d", path, recvErr);
-        return NO;
-    }
-    char *body = sep + 4;
-    id obj = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytesNoCopy:body length:len - (size_t)(body - buf) freeWhenDone:NO]
-                                             options:0
-                                               error:nil];
-    return ParseResponseObj(obj, path, outText);
+    NSLog(@"[AVT] %s io=%d", path, errCode);
+    return NO;
 }
 
 #pragma mark - SpringBoard Headless Dual-State Icon & Lockscreen
@@ -260,16 +253,14 @@ static BOOL IsTargetIcon(__unsafe_unretained id icon) {
 }
 
 static void RefreshSpringBoardIcon(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        id ctrl = [NSClassFromString(@"SBIconController") sharedInstance];
-        id model = [ctrl respondsToSelector:@selector(model)] ? [ctrl model] : nil;
-        id icon = [model respondsToSelector:@selector(expectedIconForDisplayIdentifier:)]
-            ? [model expectedIconForDisplayIdentifier:@APP_BUNDLE_ID]
-            : nil;
-        if ([icon respondsToSelector:@selector(reloadIconImagePurgingImageCache:)]) {
-            [icon reloadIconImagePurgingImageCache:YES];
-        }
-    });
+    id ctrl = [NSClassFromString(@"SBIconController") sharedInstance];
+    id model = [ctrl respondsToSelector:@selector(model)] ? [ctrl model] : nil;
+    id icon = [model respondsToSelector:@selector(expectedIconForDisplayIdentifier:)]
+        ? [model expectedIconForDisplayIdentifier:@APP_BUNDLE_ID]
+        : nil;
+    if ([icon respondsToSelector:@selector(reloadIconImagePurgingImageCache:)]) {
+        [icon reloadIconImagePurgingImageCache:YES];
+    }
 }
 
 static void ToggleInPlace(void) {
@@ -314,7 +305,7 @@ static void ToggleInPlace(void) {
 static UIImage *hook_SBApplicationIcon_generateIconImage(__unsafe_unretained id self, SEL _cmd, int format) {
     UIImage *origImg = orig_SBApplicationIcon_generateIconImage(self, _cmd, format);
     if (origImg && IsTargetIcon(self) && IsAirVoiceEnabled()) {
-        NSString *imgPath = ([UIScreen mainScreen].scale >= 2.0)
+        NSString *imgPath = (origImg.scale >= 2.0)
             ? @APP_BUNDLE_PATH "/Icon-On-76@2x.png"
             : @APP_BUNDLE_PATH "/Icon-On-76.png";
         UIImage *onImg = [UIImage imageWithContentsOfFile:imgPath];
@@ -446,7 +437,7 @@ typedef struct {
     uint8_t tag;
 } AirVoiceDynSlot;
 
-static AirVoiceDynSlot gDynSlots[28];
+static AirVoiceDynSlot gDynSlots[48];
 static size_t gDynSlotCount = 0;
 
 __attribute__((noinline))
@@ -534,6 +525,12 @@ static void hook_DictEntryVoid(__unsafe_unretained id self, SEL _cmd) {
     if (slot && slot->orig) ((void (*)(id, SEL))slot->orig)(self, _cmd);
 }
 
+static void hook_DictEntry1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id arg) {
+    InstallAssistantServicesHooksOnce();
+    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 10, 10);
+    if (slot && slot->orig) ((void (*)(id, SEL, id))slot->orig)(self, _cmd, arg);
+}
+
 static void hook_SBLaunch1(__unsafe_unretained id self, SEL _cmd, int loc) {
     if (IsTargetIcon(self)) { ToggleInPlace(); return; }
     AirVoiceDynSlot *slot = FindDynSlot(_cmd, 11, 11);
@@ -563,6 +560,8 @@ static void ApplyHooks(Class cls, const AirVoiceHookSpec *specs, size_t count) {
             gDynSlots[gDynSlotCount].tag = specs[i].tag;
             MSHookMessageEx(target, sel, specs[i].hook, &gDynSlots[gDynSlotCount].orig);
             gDynSlotCount++;
+        } else {
+            NSLog(@"[AVT] ovf:%s", specs[i].selName);
         }
     }
 }
@@ -572,18 +571,18 @@ static const AirVoiceHookSpec kAFPrefHooks[] = {
 };
 
 static const AirVoiceHookSpec kAFConnHooks[] = {
+    { "startDictationWithLanguageCode:options:", (IMP)hook_AFStart2, NULL, 9 },
+    { "startDictationWithLanguageCode:options:speechOptions:", (IMP)hook_AFStart3, NULL, 9 },
+    { "startDictationWithSpeechFileAtURL:options:forLanguage:", (IMP)hook_AFStart3, NULL, 9 },
+    { "stopSpeech", (IMP)hook_AFVoid0, NULL, 7 },
+    { "stopSpeechWithOptions:", (IMP)hook_AFVoid1, NULL, 7 },
+    { "cancelSpeech", (IMP)hook_AFVoid0, NULL, 8 },
     { "dictationIsEnabled", (IMP)hook_Bool0, NULL, 1 },
     { "dictationIsSupportedForLanguageCode:", (IMP)hook_Bool1, NULL, 1 },
     { "averagePower", (IMP)hook_AudioLevel0, NULL, 3 },
     { "peakPower", (IMP)hook_AudioLevel0, NULL, 4 },
     { "preheat", (IMP)hook_AFVoid0, NULL, 6 },
-    { "preheatWithRecordDeviceIdentifier:", (IMP)hook_AFVoid1, NULL, 6 },
-    { "stopSpeech", (IMP)hook_AFVoid0, NULL, 7 },
-    { "stopSpeechWithOptions:", (IMP)hook_AFVoid1, NULL, 7 },
-    { "cancelSpeech", (IMP)hook_AFVoid0, NULL, 8 },
-    { "startDictationWithLanguageCode:options:", (IMP)hook_AFStart2, NULL, 9 },
-    { "startDictationWithLanguageCode:options:speechOptions:", (IMP)hook_AFStart3, NULL, 9 },
-    { "startDictationWithSpeechFileAtURL:options:forLanguage:", (IMP)hook_AFStart3, NULL, 9 }
+    { "preheatWithRecordDeviceIdentifier:", (IMP)hook_AFVoid1, NULL, 6 }
 };
 
 __attribute__((noinline))
@@ -623,6 +622,7 @@ static const AirVoiceHookSpec kDictHooks[] = {
     { "audioLevelForFlamesView:", (IMP)hook_AudioLevel1, NULL, 5 },
     { "startDictation", (IMP)hook_DictEntryVoid, NULL, 10 },
     { "switchToDictationInputMode", (IMP)hook_DictEntryVoid, NULL, 10 },
+    { "switchToDictationInputModeWithTouch:", (IMP)hook_DictEntry1, NULL, 10 },
     { "supportsInputMode:error:", (IMP)hook_UIDictationController_supportsInputMode_error, (IMP *)&orig_UIDictationController_supportsInputMode_error, 0 },
     { "dictationConnection", (IMP)hook_UIDictationController_dictationConnection, (IMP *)&orig_UIDictationController_dictationConnection, 0 }
 };
@@ -651,12 +651,12 @@ __attribute__((constructor))
 static void AirVoiceTweakInit(void) {
     @autoreleasepool {
         NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier] ?: @"";
-        gIsSpringBoard = [bundleId isEqualToString:@"com.apple.springboard"];
+        BOOL isSpringBoard = [bundleId isEqualToString:@"com.apple.springboard"];
 
         notify_register_check(APP_NOTIFY_TOGGLE, &gToggleToken);
         notify_register_check(APP_NOTIFY_STATE, &gStateSyncToken);
 
-        if (gIsSpringBoard) {
+        if (isSpringBoard) {
             if (notify_register_check(APP_NOTIFY_TWEAK, &gTweakActiveToken) == NOTIFY_STATUS_OK) {
                 notify_set_state(gTweakActiveToken, 1);
                 notify_post(APP_NOTIFY_TWEAK);
