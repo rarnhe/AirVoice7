@@ -317,10 +317,9 @@ export function createDictationService(deps: DictationServiceDependencies): Dict
         if (!cleanText) {
           mode = 'idle';
           return {
-            status: 'ok',
+            status: 'error',
             text: '',
-            rawText: '',
-            mode: 'dictation',
+            error: 'ASR returned no usable speech',
             wavBytes: audioRes.byteLength
           };
         }

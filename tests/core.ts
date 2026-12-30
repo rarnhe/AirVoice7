@@ -297,6 +297,15 @@ export async function runCoreTests(): Promise<void> {
   assert.equal(stopAiPayload.text, 'Hello world');
   assert.equal(outboundCalls.length, 3);
 
+  for (const empty of ['', '   ', '<|zh|><|NEUTRAL|><|Speech|>']) {
+    nextAsrText = empty;
+    handler(makeReq({ method: 'POST', path: '/start' }));
+    const failed = handler(makeReq({ method: 'POST', path: '/stop' }));
+    assert.equal(failed.status, 502);
+    assert.match(JSON.parse(failed.bodyText || '{}').error, /no usable speech/);
+    assert.equal(dictation.currentMode(), 'idle');
+  }
+
   // Test cancel flow
   handler(makeReq({ method: 'POST', path: '/start' }));
   const cancelRes = handler(makeReq({ method: 'POST', path: '/cancel' }));

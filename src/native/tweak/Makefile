@@ -7,8 +7,8 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = AirVoiceTweak
 AirVoiceTweak_FILES = Tweak.m
 AirVoiceTweak_FRAMEWORKS = UIKit Foundation AudioToolbox CoreGraphics
-AirVoiceTweak_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I../daemon -Wno-expansion-to-defined -Wno-deprecated-declarations
-AirVoiceTweak_LDFLAGS = -Wl,-no_encryption
+AirVoiceTweak_CFLAGS = -Oz -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I../daemon -Wno-expansion-to-defined -Wno-deprecated-declarations
+AirVoiceTweak_LDFLAGS = -Wl,-dead_strip -Wl,-rename_section,__TEXT,__cstring,__DATA,__av_strings -Wl,-no_encryption
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 

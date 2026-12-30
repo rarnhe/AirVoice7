@@ -12,7 +12,9 @@ import type {
 } from '../port/http-port.ts';
 
 export function selectLanIpv4(): string {
-  const ifaces = os.networkInterfaces();
+  let ifaces: ReturnType<typeof os.networkInterfaces>;
+  try { ifaces = os.networkInterfaces(); }
+  catch { return '127.0.0.1'; } // Restricted hosts may deny interface enumeration.
   for (const [name, entries] of Object.entries(ifaces)) {
     if (!entries || /vEthernet|WSL|docker|virbr|lo\b/i.test(name)) continue;
     for (const entry of entries) {

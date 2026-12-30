@@ -1,3 +1,4 @@
+import { checkDictation } from '../scripts/check-dictation.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -319,6 +320,7 @@ async function testNodeHostIntegration(): Promise<void> {
     const stopPayload = (await stopRes.json()) as { status: string; text: string };
     assert.equal(stopPayload.status, 'ok');
     assert(stopPayload.text.length > 0);
+    assert((await checkDictation(port, 0)) > 0);
 
     const saveRes = await fetch(`${base}/api/items?name=hello.txt`, {
       method: 'POST',

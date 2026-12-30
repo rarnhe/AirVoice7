@@ -3,6 +3,8 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #include <pthread.h>
+#include <notify.h>
+#include "AirVoiceMeter.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -53,6 +55,7 @@ static inline void AirVoiceWriteLE32(uint8_t *dst, uint32_t val) {
     pthread_mutex_t _dataLock;
 
     AudioQueueRef _audioQueue;
+    int _levelToken;
     AudioQueueBufferRef _buffers[kAirVoiceBufferCount];
 
     BOOL _isRecording;
@@ -106,6 +109,8 @@ static AirVoiceAudioRecorder *gSharedRecorder = nil;
 - (instancetype)init {
     self = [super init];
     if (self) {
+        _levelToken = NOTIFY_TOKEN_INVALID;
+        notify_register_check("com.local.airvoice7.level", &_levelToken);
         pthread_mutex_init(&_lifecycleLock, NULL);
         pthread_mutex_init(&_dataLock, NULL);
         _audioQueue = NULL;
@@ -128,6 +133,7 @@ static AirVoiceAudioRecorder *gSharedRecorder = nil;
 
 - (void)dealloc {
     [self cancelRecording];
+    if (_levelToken != NOTIFY_TOKEN_INVALID) notify_cancel(_levelToken);
     pthread_mutex_destroy(&_dataLock);
     pthread_mutex_destroy(&_lifecycleLock);
 }
@@ -233,6 +239,9 @@ static AirVoiceAudioRecorder *gSharedRecorder = nil;
                 toCopy = remaining;
             }
             if (toCopy > 0) {
+                AVMeter m = AVMeasure(inBuffer->mAudioData, toCopy);
+                if (_levelToken != NOTIFY_TOKEN_INVALID)
+                    notify_set_state(_levelToken, ((uint64_t)m.peak << 16) | m.rms);
                 [_pcmBuffer appendBytes:inBuffer->mAudioData length:toCopy];
             }
         }
@@ -450,6 +459,7 @@ static AirVoiceAudioRecorder *gSharedRecorder = nil;
         dispatch_resume(timer);
     }
 
+    if (_levelToken != NOTIFY_TOKEN_INVALID) notify_set_state(_levelToken, 0);
     status = AudioQueueStart(queue, NULL);
     if (status != noErr) {
         pthread_mutex_lock(&_dataLock);
@@ -554,10 +564,19 @@ static AirVoiceAudioRecorder *gSharedRecorder = nil;
         }
     }
 
+    AVMeter meter = AVMeasure(capturedPcm.bytes, pcmLength);
+    const char *failure = AVCheckPCM(pcmLength, meter);
+    NSLog(@"[AVT] pcm=%lu ms=%lu peak=%u rms=%u result=%s", (unsigned long)pcmLength,
+          (unsigned long)(pcmLength / 32), meter.peak, meter.rms, failure ?: "ok");
+    if (failure) {
+        if (outError) *outError = AirVoiceMakeError(AirVoiceAudioRecorderErrorInvalidWav,
+                                                    [NSString stringWithUTF8String:failure]);
+        return nil;
+    }
     NSData *wavData = [[self class] buildWavDataFromPcmBytes:capturedPcm.bytes
                                                       length:pcmLength
                                                   sampleRate:kAirVoiceSampleRate];
-    if (!wavData) {
+    if (!AVValidWav(wavData.bytes, wavData.length, pcmLength)) {
         if (outError) {
             *outError = AirVoiceMakeError(AirVoiceAudioRecorderErrorInvalidWav, @"Failed to encode WAV buffer");
         }
