@@ -29,7 +29,6 @@ BOOL ReadDiskState(void);
 BOOL IsTargetIcon(__unsafe_unretained id icon);
 void RefreshSpringBoardIcon(void);
 void ToggleInPlace(void);
-void PlayDictationSound(int idx);
 BOOL IsRecordingActive(void);
 BOOL HandleAFStartSpeech(id conn, BOOL controlsReady);
 void CancelBackgroundRecordingOnly(void);

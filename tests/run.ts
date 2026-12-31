@@ -20,8 +20,8 @@ async function main(): Promise<void> {
   assert.equal(manifest.daemonLabel, 'com.airvoice7.daemon');
   const modules: Record<string, string[]> = {
     app: ['main.m', 'Info.plist'],
-    tweak: ['Tweak.m', 'AVIconToggle.m', 'AVDictationHook.m', 'AVSound.m'],
-    daemon: ['main.m', 'AVService.m', 'AVDictationSession.m', 'AVSpeechRecognizer.m',
+    tweak: ['Tweak.m', 'AVIconToggle.m', 'AVDictationHook.m'],
+    daemon: ['main.m', 'AVService.m', 'AVSound.m', 'AVDictationSession.m', 'AVSpeechRecognizer.m',
       'AVAssistant.m', 'AVTextProcessor.m', 'AVConfig.m', 'AVControlServer.m'],
     audio: ['AVAudioRecorder.m'],
     tls: ['AVHTTPClient.m'],

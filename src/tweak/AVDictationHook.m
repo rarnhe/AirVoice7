@@ -1,4 +1,5 @@
 #import "AVHooks.h"
+#import <AudioToolbox/AudioToolbox.h>
 #include "AirVoiceSession.h"
 typedef NS_ENUM(NSInteger, AirVoiceTweakState) {
     AirVoiceTweakStateIdle = 0,
@@ -101,7 +102,6 @@ BOOL HandleAFStartSpeech(id conn, BOOL controlsReady) {
     gStarting = YES;
     gStopPending = NO;
     gDictationEpoch++;
-    PlayDictationSound(0);
     NotifyDelegate1(conn, @selector(dictationConnectionSpeechRecordingWillBegin:));
     if (gOwner == conn) DispatchAFVoiceOp(conn, NO);
     return YES;
@@ -110,7 +110,6 @@ BOOL HandleAFStartSpeech(id conn, BOOL controlsReady) {
 static void HandleAFStopSpeech(id conn) {
     if (gDictationState != AirVoiceTweakStateRecording) return;
     gDictationState = AirVoiceTweakStateProcessing;
-    PlayDictationSound(1);
     NotifyDelegate1(conn, @selector(dictationConnectionSpeechRecordingDidEnd:));
     if (gOwner == conn) DispatchAFVoiceOp(conn, YES);
 }
@@ -121,7 +120,7 @@ BOOL AVHandleControl(id conn, unsigned tag) {
         case AVForward: return NO;
         case AVDefer: gStopPending = YES; break;
         case AVStop: HandleAFStopSpeech(conn); break;
-        case AVCancel: PlayDictationSound(2); CancelBackgroundRecordingOnly(); break;
+        case AVCancel: AudioServicesPlaySystemSound(1112); CancelBackgroundRecordingOnly(); break;
         case AVIgnore: break;
     }
     return YES;

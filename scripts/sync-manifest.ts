@@ -177,7 +177,7 @@ ARCHS := ${manifest.archs}
 include $(THEOS)/makefiles/common.mk
 
 TOOL_NAME = ${manifest.daemonName}
-${daemonVar}_FILES = main.m AVService.m AVControlServer.m AVDictationSession.m AVSpeechRecognizer.m AVAssistant.m AVTextProcessor.m AVConfig.m
+${daemonVar}_FILES = main.m AVService.m AVSound.m AVControlServer.m AVDictationSession.m AVSpeechRecognizer.m AVAssistant.m AVTextProcessor.m AVConfig.m
 ${daemonVar}_FRAMEWORKS = Foundation AudioToolbox AVFoundation Security
 ${daemonVar}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I. -I../shared -I../tls -I../audio -Wno-expansion-to-defined -Wno-deprecated-declarations
 ${daemonVar}_LDFLAGS = -Wl,-dead_strip -Wl,-no_encryption -L../audio/build -L../tls/build -lairvoice_audio -lairvoice_tls -lmbedtls -lmbedx509 -lmbedcrypto
@@ -246,7 +246,7 @@ ARCHS := ${manifest.archs}
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = ${manifest.tweakName}
-${tweakVar}_FILES = Tweak.m AVIconToggle.m AVDictationHook.m AVSound.m ../shared/AVIPC.m
+${tweakVar}_FILES = Tweak.m AVIconToggle.m AVDictationHook.m ../shared/AVIPC.m
 ${tweakVar}_FRAMEWORKS = UIKit Foundation AudioToolbox CoreGraphics
 ${tweakVar}_CFLAGS = -Oz -fvisibility=hidden -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I../shared -Wno-expansion-to-defined -Wno-deprecated-declarations
 ${tweakVar}_LDFLAGS = -Wl,-dead_strip -Wl,-rename_section,__TEXT,__cstring,__DATA,__av_strings -Wl,-no_encryption

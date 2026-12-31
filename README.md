@@ -6,8 +6,8 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| src/app、src/tweak | 桌面开关、图标、系统听写动画和提示音 |
-| src/daemon | 常驻服务、录音会话、识别、AI 及文本处理 |
+| src/app、src/tweak | 桌面开关、图标、系统听写动画和取消音 |
+| src/daemon | 常驻服务、开始与结束提示音、录音会话、识别、AI 及文本处理 |
 | src/audio、src/tls | 内存录音与 HTTP 客户端 |
 | src/shared | 生成的常量、通信协议、回环请求及 Plist 备用通道 |
 | vendor/mbedtls | 编译配置。构建脚本下载 mbedTLS 3.6.2 到 .theos-cache，临时解压编译 |
@@ -133,5 +133,5 @@ ssh root@<设备局域网IP> "dpkg -i /var/root/com.local.airvoice7_1.0.0_iphone
 更新 DEB 后重启 SpringBoard 并重新打开测试应用。用 USB 设备日志工具筛选 `[AVT]`，同时查看前台应用和 airvoice7d 的输出。
 
 1. 查看 `runtime` 给出的连接类、方法和类型编码，结合 `hook`、`skip` 与 `hit` 区分注册和实际调用。高频查询只在第 1、2、4、8… 次打印。预热应调用原实现，检查其后是否命中启动方法。
-2. 核对 `play`、`sound complete`、`start ok=1`、`pcm`、`stop`、`finish`。音效完成回调只能确认系统处理了播放请求。录音不足 200 ms、峰值低于 32 或 RMS 低于 4（16 位采样）会返回错误。
+2. 在 airvoice7d 日志中核对 `[AVT] cue`。正常顺序为开始音播放、`cue finished`、`start ok=1`、录音、结束音播放、识别返回。出现 `cue fallback` 表示切换到系统录音提示音。检查静音开关、媒体音量和蓝牙输出。日志不能证明扬声器实际出声。录音不足 200 ms、峰值低于 32 或 RMS 低于 4（16 位采样）会返回错误。
 3. 要绕过键盘独立测试，可把电脑本地 18080 端口转发到 iPad 的 18080，打开 AirVoice7 并退出当前听写。运行 `node scripts/check-dictation.ts --record`，看到 Recording 后说话。它会录制 5 秒并把录音提交给设备已配置的识别服务，请使用无敏感信息的短句。脚本检查 idle → recording → 非空文字 → idle，仅打印字数。端口可通过 IOS_PORT 调整。

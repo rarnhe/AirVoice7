@@ -3,6 +3,23 @@
 #import "AVAudioRecorder.h"
 #import "AVHTTPClient.h"
 #include <assert.h>
+#import "AVSound.h"
+
+static BOOL holdCue, capturing, shortAudio;
+static int begins, ends, starts, stoppedCues;
+static dispatch_block_t held;
+void AVStopCue(void) { stoppedCues++; }
+void AVPlayCue(BOOL begin, dispatch_queue_t queue, dispatch_block_t completion) {
+    assert(!capturing);
+    if (begin) {
+        begins++;
+        if (holdCue) held = [completion copy];
+        else completion();
+    } else {
+        assert(!completion);
+        ends++;
+    }
+}
 
 static NSString *input;
 static BOOL failAI;
@@ -32,10 +49,13 @@ static int calls;
 
 @implementation AV7AudioRecorder
 + (instancetype)sharedRecorder { return [self new]; }
-- (BOOL)startRecording:(NSError **)error { return YES; }
-- (void)cancelRecording {}
+- (BOOL)startRecording:(NSError **)error { assert(!capturing); starts++; capturing = YES; return YES; }
+- (void)cancelRecording { capturing = NO; }
 - (BOOL)isRecording { return NO; }
 - (NSData *)stopRecordingWithDurationMs:(NSUInteger *)duration error:(NSError **)error {
+    assert(capturing);
+    capturing = NO;
+    if (shortAudio) return nil;
     return [NSMutableData dataWithLength:128];
 }
 + (NSData *)buildWavDataFromPcmBytes:(const void *)p length:(NSUInteger)n sampleRate:(uint32_t)rate {
@@ -76,6 +96,31 @@ int main(void) {
             Expect(s, @"start", @"error");
             [s setEnabled:YES];
             Expect(s, @"stop", @"error");
+            assert(!begins && !ends);
+            holdCue = YES;
+            __block int cancelled = 0;
+            [s command:@"start" reply:^(NSDictionary *r) {
+                assert([r[@"error"] isEqual:@"Cancelled"]);
+                cancelled++;
+            }];
+            assert(begins == 1 && !starts);
+            [s command:@"health" reply:^(NSDictionary *r) { assert([r[@"mode"] isEqual:@"starting"]); }];
+            Expect(s, @"start", @"error");
+            Expect(s, @"cancel", @"cancelled");
+            assert(cancelled == 1 && stoppedCues == 1 && !ends);
+            dispatch_block_t stale = held;
+            [s command:@"start" reply:^(NSDictionary *r) { assert([r[@"status"] isEqual:@"recording"]); }];
+            stale();
+            assert(!starts && begins == 2);
+            held();
+            held();
+            assert(starts == 1 && capturing);
+            held = nil;
+            holdCue = NO;
+            shortAudio = YES;
+            Expect(s, @"stop", @"error");
+            assert(ends == 1 && !capturing);
+            shortAudio = NO;
             Expect(s, @"start", @"recording");
             Expect(s, @"start", @"error");
             __block int replies = 0;
@@ -84,9 +129,10 @@ int main(void) {
                 replies++;
             }];
             Expect(s, @"cancel", @"cancelled");
-            assert(replies == 1);
+            assert(replies == 1 && ends == 2 && !capturing);
             Expect(s, @"start", @"recording");
             [s setEnabled:NO];
+            assert(!capturing && ends == 2 && starts == 3);
             Expect(s, @"start", @"error");
         });
     }
