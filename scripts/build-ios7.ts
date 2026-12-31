@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildRelease } from '../build.ts';
+import { syncManifest } from './sync-manifest.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -104,7 +104,7 @@ async function prestageTheosArchives(projectRoot: string): Promise<void> {
     'export PATH="$HOME/.local/bin:$THEOS_DIR/toolchain/linux/iphone/bin:$PATH"',
     'echo "ARCH=$(uname -m)"',
     '[ -f "$THEOS_DIR/makefiles/common.mk" ] && [ -e "$THEOS_DIR/vendor/include/.git" ] && [ -e "$THEOS_DIR/vendor/lib/.git" ] || echo "NEEDS_THEOS=1"',
-    '[ -d "$THEOS_DIR/sdks/iPhoneOS11.4.sdk/System/Library/Frameworks/JavaScriptCore.framework" ] || echo "NEEDS_SDK=1"',
+    '[ -d "$THEOS_DIR/sdks/iPhoneOS11.4.sdk/System/Library/Frameworks/Foundation.framework" ] || echo "NEEDS_SDK=1"',
     'if [ "$(uname -s)" = "Linux" ]; then',
     '  [ -x "$THEOS_DIR/toolchain/linux/iphone/bin/arm64-apple-darwin14-ld" ] || [ -x "$THEOS_DIR/toolchain/linux/iphone/bin/ld" ] || echo "NEEDS_TOOLCHAIN=1"',
     'fi',
@@ -151,7 +151,7 @@ async function prestageTheosArchives(projectRoot: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  await buildRelease({ projectRoot: ROOT });
+  syncManifest(ROOT, false);
   await prestageTheosArchives(ROOT);
 
   const env = makeBashEnv();

@@ -8,15 +8,15 @@
     "strict": true,
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "skipLibCheck": true,
     "noEmit": true,
     "esModuleInterop": true
   },
   "include": [
-    "build.ts",
     "dist/install-ipa-deb.ts",
-    "src/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts"
   ],

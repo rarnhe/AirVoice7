@@ -21,7 +21,6 @@ fields = {
     'DAEMON_LABEL': m['daemonLabel'],
     'TWEAK_NAME': m['tweakName'],
     'RUNTIME_DIR': m['runtimeDir'],
-    'JS_BUNDLE_NAME': m['jsBundleName'],
     'TCC_SERVICES': ' '.join(m.get('tccServices', []))
 }
 for k, v in fields.items():
@@ -91,7 +90,7 @@ if [ ! -f "$THEOS/makefiles/common.mk" ] || [ ! -d "$THEOS/vendor/include" ] || 
 fi
 mkdir -p "$THEOS/vendor/include/.git" "$THEOS/vendor/lib/.git"
 
-if [ ! -d "$THEOS/sdks/iPhoneOS11.4.sdk/System/Library/Frameworks/JavaScriptCore.framework" ]; then
+if [ ! -d "$THEOS/sdks/iPhoneOS11.4.sdk/System/Library/Frameworks/Foundation.framework" ]; then
   echo "[theos] Installing iPhoneOS11.4.sdk..."
   mkdir -p "$THEOS/sdks"
   tar -xJf "$cache_dir/iPhoneOS11.4.sdk.tar.xz" -C "$THEOS/sdks"
@@ -166,10 +165,6 @@ cp "$daemon_bin" "$work/Payload/${APP_NAME}.app/daemon/$DAEMON_NAME"
 cp "$tweak_dylib" "$work/Payload/${APP_NAME}.app/daemon/${TWEAK_NAME}.dylib"
 cp "$work/tweak/TweakFilter.plist" "$work/Payload/${APP_NAME}.app/daemon/${TWEAK_NAME}.plist"
 cp "$work/daemon/LaunchDaemon.plist" "$work/Payload/${APP_NAME}.app/daemon/${DAEMON_LABEL}.plist"
-cp "$project/dist/$JS_BUNDLE_NAME" "$work/Payload/${APP_NAME}.app/daemon/$JS_BUNDLE_NAME"
-if [ "$JS_BUNDLE_NAME" != "main.js" ]; then
-  cp "$project/dist/$JS_BUNDLE_NAME" "$work/Payload/${APP_NAME}.app/daemon/main.js"
-fi
 if [ -n "$cacert_src" ]; then
   cp "$cacert_src" "$work/Payload/${APP_NAME}.app/daemon/cacert.pem"
 fi
@@ -196,10 +191,6 @@ if command -v dpkg-deb >/dev/null 2>&1; then
   cp "$tweak_dylib" "$debroot/Library/MobileSubstrate/DynamicLibraries/${TWEAK_NAME}.dylib"
   cp "$work/tweak/TweakFilter.plist" "$debroot/Library/MobileSubstrate/DynamicLibraries/${TWEAK_NAME}.plist"
   cp "$work/daemon/LaunchDaemon.plist" "$debroot/Library/LaunchDaemons/${DAEMON_LABEL}.plist"
-  cp "$project/dist/$JS_BUNDLE_NAME" "$debroot${RUNTIME_DIR}/$JS_BUNDLE_NAME"
-  if [ "$JS_BUNDLE_NAME" != "main.js" ]; then
-    cp "$project/dist/$JS_BUNDLE_NAME" "$debroot${RUNTIME_DIR}/main.js"
-  fi
   if [ -n "$cacert_src" ]; then
     cp "$cacert_src" "$debroot${RUNTIME_DIR}/cacert.pem"
     chmod 0644 "$debroot${RUNTIME_DIR}/cacert.pem"
@@ -212,8 +203,7 @@ if command -v dpkg-deb >/dev/null 2>&1; then
     "$debroot/Library/MobileSubstrate/DynamicLibraries/${TWEAK_NAME}.dylib"
   chmod 0644 \
     "$debroot/Library/LaunchDaemons/${DAEMON_LABEL}.plist" \
-    "$debroot/Library/MobileSubstrate/DynamicLibraries/${TWEAK_NAME}.plist" \
-    "$debroot${RUNTIME_DIR}/$JS_BUNDLE_NAME"
+    "$debroot/Library/MobileSubstrate/DynamicLibraries/${TWEAK_NAME}.plist"
 
   cat > "$debroot/DEBIAN/control" << EOF
 Package: ${BUNDLE_ID}
@@ -238,7 +228,7 @@ fi"
   cat > "$debroot/DEBIAN/postinst" << EOF
 #!/bin/sh
 set -e
-mkdir -p "${RUNTIME_DIR}" "${RUNTIME_DIR}/data" "${RUNTIME_DIR}/tmp"
+mkdir -p "${RUNTIME_DIR}" "${RUNTIME_DIR}/tmp"
 if [ ! -f "${RUNTIME_DIR}/.state" ]; then
   printf "0" > "${RUNTIME_DIR}/.state"
 fi
@@ -257,7 +247,8 @@ if [ ! -f "${RUNTIME_DIR}/config.json" ]; then
 CFGEOF
 fi
 chown -R mobile:mobile "${RUNTIME_DIR}" 2>/dev/null || true
-chmod 0755 "${RUNTIME_DIR}" "${RUNTIME_DIR}/data" "${RUNTIME_DIR}/tmp"
+chmod 0755 "${RUNTIME_DIR}" "${RUNTIME_DIR}/tmp"
+chmod 0600 "${RUNTIME_DIR}/config.json"
 ${tcc_postinst}
 chown root:wheel \
   "/Library/LaunchDaemons/${DAEMON_LABEL}.plist" \

@@ -1,7 +1,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AppManifest } from '../build.ts';
+interface AppManifest {
+  name: string;
+  displayName: string;
+  version: string;
+  description: string;
+  bundleId: string;
+  daemonName: string;
+  daemonLabel: string;
+  tweakName: string;
+  notifyPrefix: string;
+  runtimeDir: string;
+  defaultPort: number;
+  minIosVersion: string;
+  sdkVersion: string;
+  archs: string;
+
+  tccServices: string[];
+}
+
+
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -22,7 +41,6 @@ function makeVarIdent(name: string): string {
 }
 
 export function renderGeneratedFiles(manifest: AppManifest): Record<string, string> {
-  const proxyPort = typeof manifest.proxyPort === 'number' ? manifest.proxyPort : 8080;
   const appVar = makeVarIdent(manifest.displayName);
   const daemonVar = makeVarIdent(manifest.daemonName);
   const tweakVar = makeVarIdent(manifest.tweakName);
@@ -42,9 +60,6 @@ export function renderGeneratedFiles(manifest: AppManifest): Record<string, stri
 #define APP_LOG_FILE "${cEscape(manifest.runtimeDir)}/daemon.log"
 #define APP_CONFIG_FILE "${cEscape(manifest.runtimeDir)}/config.json"
 #define APP_CACERT_FILE "${cEscape(manifest.runtimeDir)}/cacert.pem"
-#define APP_MAIN_JS_FILE "${cEscape(manifest.runtimeDir)}/${cEscape(manifest.jsBundleName)}"
-#define APP_LEGACY_MAIN_JS_FILE "${cEscape(manifest.runtimeDir)}/main.js"
-#define APP_DATA_DIR "${cEscape(manifest.runtimeDir)}/data"
 #define APP_TMP_DIR "${cEscape(manifest.runtimeDir)}/tmp"
 #define APP_BUNDLE_PATH "/Applications/${cEscape(manifest.displayName)}.app"
 #define APP_DAEMON_BIN_PATH "/usr/local/bin/${cEscape(manifest.daemonName)}"
@@ -54,13 +69,10 @@ export function renderGeneratedFiles(manifest: AppManifest): Record<string, stri
 #define APP_NOTIFY_START "${cEscape(manifest.notifyPrefix)}.start"
 #define APP_NOTIFY_STOP "${cEscape(manifest.notifyPrefix)}.stop"
 #define APP_NOTIFY_STATE "${cEscape(manifest.notifyPrefix)}.state"
-#define APP_NOTIFY_RELOAD "${cEscape(manifest.notifyPrefix)}.reload"
 #define APP_NOTIFY_TWEAK "${cEscape(manifest.notifyPrefix)}.tweak"
 #define APP_QUEUE_LABEL "${cEscape(manifest.notifyPrefix)}.queue"
 
 #define APP_DEFAULT_PORT ${manifest.defaultPort}
-#define APP_PROXY_PORT ${proxyPort}
-#define APP_LOCALHOST_URL "http://127.0.0.1:${manifest.defaultPort}/"
 
 #endif
 `;
@@ -159,8 +171,8 @@ ARCHS := ${manifest.archs}
 include $(THEOS)/makefiles/common.mk
 
 TOOL_NAME = ${manifest.daemonName}
-${daemonVar}_FILES = main.m
-${daemonVar}_FRAMEWORKS = Foundation JavaScriptCore AudioToolbox AVFoundation Security
+${daemonVar}_FILES = main.m AVSpeech.m AVSession.m
+${daemonVar}_FRAMEWORKS = Foundation AudioToolbox AVFoundation Security
 ${daemonVar}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I. -I../tls -I../audio -Wno-expansion-to-defined -Wno-deprecated-declarations
 ${daemonVar}_LDFLAGS = -Wl,-dead_strip -Wl,-no_encryption -L../audio/build -L../tls/build -lairvoice_audio -lairvoice_tls -lmbedtls -lmbedx509 -lmbedcrypto
 ${daemonVar}_CODESIGN_FLAGS = -Sentitlements.plist

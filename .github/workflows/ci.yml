@@ -20,20 +20,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'npm'
       - run: npm ci --no-audit --no-fund
       - run: npm run check:manifest
       - run: npm run typecheck
-      - run: npm run build
       - run: npm test
-      - name: Upload iOS 7 ES5 bundle
-        if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ios7-es5-bundle
-          path: dist/*.js
-          if-no-files-found: error
+      - if: runner.os == 'macOS'
+        run: clang -fobjc-arc -framework Foundation -Isrc/native/daemon -Isrc/native/tls -Isrc/native/audio tests/native.m src/native/daemon/{AVSpeech,AVSession}.m -o /tmp/native && /tmp/native
 
   build-ios7-native:
     runs-on: ubuntu-24.04
@@ -41,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'npm'
       - run: npm ci --no-audit --no-fund
       - run: npm run build:ios7
@@ -66,6 +60,7 @@ jobs:
           test -s "$daemon"
           test -s "$app_bin"
 
+          test -z "$(find "$tmp" -iname '*.js' -print -quit)"
           tweak_size=$(wc -c < "$tweak" | tr -d ' ')
           echo "AirVoiceTweak.dylib size: ${tweak_size} bytes"
           test "$tweak_size" -lt 51200
@@ -82,8 +77,8 @@ jobs:
 
           otool_libs=$("$TOOLCHAIN_BIN/otool" -L "$daemon")
           echo "$otool_libs"
-          if printf '%s\n' "$otool_libs" | grep -q 'UIKit'; then
-            echo "ERROR: airvoice7d must NOT link UIKit!" >&2
+          if printf '%s\n' "$otool_libs" | grep -Eq 'UIKit|JavaScriptCore'; then
+            echo "ERROR: airvoice7d must NOT link UIKit or JavaScriptCore!" >&2
             exit 1
           fi
 
