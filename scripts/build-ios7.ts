@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildRelease } from '../build.ts';
+import { syncManifest } from './sync-manifest.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -28,6 +28,11 @@ const THEOS_ASSETS: DownloadAsset[] = [
     key: 'NEEDS_TOOLCHAIN',
     fileName: 'linux-ios-arm64e-clang-toolchain.tar.lzma',
     url: 'https://github.com/sbingner/llvm-project/releases/download/v10.0.0-2/linux-ios-arm64e-clang-toolchain.tar.lzma'
+  },
+  {
+    key: 'NEEDS_MBEDTLS',
+    fileName: 'mbedtls-3.6.2.tar.bz2',
+    url: 'https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2'
   }
 ];
 
@@ -99,7 +104,7 @@ async function prestageTheosArchives(projectRoot: string): Promise<void> {
     'export PATH="$HOME/.local/bin:$THEOS_DIR/toolchain/linux/iphone/bin:$PATH"',
     'echo "ARCH=$(uname -m)"',
     '[ -f "$THEOS_DIR/makefiles/common.mk" ] && [ -e "$THEOS_DIR/vendor/include/.git" ] && [ -e "$THEOS_DIR/vendor/lib/.git" ] || echo "NEEDS_THEOS=1"',
-    '[ -d "$THEOS_DIR/sdks/iPhoneOS11.4.sdk/System/Library/Frameworks/JavaScriptCore.framework" ] || echo "NEEDS_SDK=1"',
+    '[ -d "$THEOS_DIR/sdks/iPhoneOS11.4.sdk/System/Library/Frameworks/Foundation.framework" ] || echo "NEEDS_SDK=1"',
     'if [ "$(uname -s)" = "Linux" ]; then',
     '  [ -x "$THEOS_DIR/toolchain/linux/iphone/bin/arm64-apple-darwin14-ld" ] || [ -x "$THEOS_DIR/toolchain/linux/iphone/bin/ld" ] || echo "NEEDS_TOOLCHAIN=1"',
     'fi',
@@ -122,9 +127,14 @@ async function prestageTheosArchives(projectRoot: string): Promise<void> {
     if (trimmed.startsWith('ARCH=')) arch = trimmed.slice(5);
     else if (trimmed.endsWith('=1')) flags.add(trimmed.split('=')[0]);
   }
-  if (flags.size === 0) return;
 
   const cacheDir = path.join(projectRoot, '.theos-cache');
+  const mbedtlsCachePath = path.join(cacheDir, 'mbedtls-3.6.2.tar.bz2');
+  if (!fs.existsSync(mbedtlsCachePath) || fs.statSync(mbedtlsCachePath).size <= 1024) {
+    flags.add('NEEDS_MBEDTLS');
+  }
+  if (flags.size === 0) return;
+
   for (const asset of THEOS_ASSETS) {
     if (flags.has(asset.key)) {
       await downloadOnHost(asset.url, path.join(cacheDir, asset.fileName));
@@ -141,7 +151,7 @@ async function prestageTheosArchives(projectRoot: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  await buildRelease({ projectRoot: ROOT });
+  syncManifest(ROOT, false);
   await prestageTheosArchives(ROOT);
 
   const env = makeBashEnv();
