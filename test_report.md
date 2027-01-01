@@ -49,3 +49,7 @@ macOS 的 tests/result.m 新增连续三轮启动和完成。测试运行插件�
 - 本地通过 npm run check:manifest、npm run typecheck、npm test、npm run build:ios7 和 CI 解包检查。清单同步后只生成一个 src/Makefile，应用与四个子项目均完成构建。
 - 用 unzip 和 dpkg-deb -R 分别展开新旧 IPA 与 DEB，比较 57 个路径条目及权限，再用 diff -qr 比较全部解包文件。两次比较均无差异，覆盖主程序、插件、守护进程、图标、配置和安装脚本。未比较压缩容器的时间戳。
 - CI 新增逐个比对两个包内的 Info.plist 和全部 PNG。此次没有改动设备运行逻辑，也没有重新进行 iPad 实机测试。
+
+## 桌面显示名回归
+
+本地通过 npm run typecheck 和 npm test。检查 CFBundleDisplayName 为 Air Voice，可执行文件仍为 AirVoice7，Bundle ID、守护进程名和运行目录保持原值。CI 解包比对 IPA、DEB 中的 Info.plist，结果见本提交 Actions。未连接真机验证图标缓存。

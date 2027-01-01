@@ -43,7 +43,7 @@ function makeVarIdent(name: string): string {
 }
 
 export function renderGeneratedFiles(manifest: AppManifest): Record<string, string> {
-  const appVar = makeVarIdent(manifest.displayName);
+  const appVar = makeVarIdent(manifest.name);
   const daemonVar = makeVarIdent(manifest.daemonName);
   const tweakVar = makeVarIdent(manifest.tweakName);
 
@@ -63,9 +63,9 @@ export function renderGeneratedFiles(manifest: AppManifest): Record<string, stri
 #define APP_CONFIG_FILE "${cEscape(manifest.runtimeDir)}/config.json"
 #define APP_CACERT_FILE "${cEscape(manifest.runtimeDir)}/cacert.pem"
 #define APP_TMP_DIR "${cEscape(manifest.runtimeDir)}/tmp"
-#define APP_BUNDLE_PATH "/Applications/${cEscape(manifest.displayName)}.app"
+#define APP_BUNDLE_PATH "/Applications/${cEscape(manifest.name)}.app"
 #define APP_DAEMON_BIN_PATH "/usr/local/bin/${cEscape(manifest.daemonName)}"
-#define APP_FALLBACK_DAEMON_BIN_PATH "/Applications/${cEscape(manifest.displayName)}.app/daemon/${cEscape(manifest.daemonName)}"
+#define APP_FALLBACK_DAEMON_BIN_PATH "/Applications/${cEscape(manifest.name)}.app/daemon/${cEscape(manifest.daemonName)}"
 
 #define APP_PROXY_PORT ${manifest.proxyPort}
 #define APP_DEFAULT_TITLE "${cEscape(manifest.defaultTitle)}"
@@ -92,7 +92,7 @@ include $(THEOS)/makefiles/common.mk
 SUBPROJECTS += tls audio daemon tweak
 include $(THEOS_MAKE_PATH)/aggregate.mk
 
-APPLICATION_NAME = ${manifest.displayName}
+APPLICATION_NAME = ${manifest.name}
 ${appVar}_FILES = main.m
 ${appVar}_RESOURCE_DIRS = ../Resources
 ${appVar}_RESOURCE_FILES = Info.plist
@@ -112,7 +112,7 @@ include $(THEOS_MAKE_PATH)/application.mk
 \t<key>CFBundleDisplayName</key>
 \t<string>${xmlEscape(manifest.displayName)}</string>
 \t<key>CFBundleExecutable</key>
-\t<string>${xmlEscape(manifest.displayName)}</string>
+\t<string>${xmlEscape(manifest.name)}</string>
 \t<key>CFBundleIconFiles</key>
 \t<array>
 \t\t<string>Icon-76.png</string>
@@ -154,7 +154,7 @@ include $(THEOS_MAKE_PATH)/application.mk
 \t<key>CFBundleInfoDictionaryVersion</key>
 \t<string>6.0</string>
 \t<key>CFBundleName</key>
-\t<string>${xmlEscape(manifest.displayName)}</string>
+\t<string>${xmlEscape(manifest.name)}</string>
 \t<key>CFBundlePackageType</key>
 \t<string>APPL</string>
 \t<key>CFBundleShortVersionString</key>

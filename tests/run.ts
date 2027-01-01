@@ -21,7 +21,15 @@ async function main(): Promise<void> {
   assert.match(flags, /-fobjc-arc\b/);
   assert.doesNotMatch(flags, /-fno-objc-arc/);
   const manifest = JSON.parse(readFileSync('app.manifest.json', 'utf8'));
-  assert.equal(manifest.displayName, 'AirVoice7');
+  assert.equal(manifest.displayName, 'Air Voice');
+  assert.equal(manifest.bundleId, 'com.local.airvoice7');
+  assert.equal(manifest.daemonName, 'airvoice7d');
+  assert.equal(manifest.runtimeDir, '/var/mobile/Library/AirVoice7');
+  const plist = readFileSync('src/Info.plist', 'utf8');
+  assert.match(plist, /CFBundleDisplayName<\/key>\s*<string>Air Voice<\/string>/);
+  assert.match(plist, /CFBundleExecutable<\/key>\s*<string>AirVoice7<\/string>/);
+  assert.match(plist, /CFBundleIdentifier<\/key>\s*<string>com\.local\.airvoice7<\/string>/);
+  assert.equal(manifest.name, 'AirVoice7');
   assert.equal(manifest.defaultPort, 18080);
   assert.equal(manifest.proxyPort, 8080);
   assert.equal(manifest.daemonLabel, 'com.airvoice7.daemon');

@@ -2,7 +2,7 @@
 #ifndef APP_GENERATED_CONFIG_H
 #define APP_GENERATED_CONFIG_H
 
-#define APP_DISPLAY_NAME "AirVoice7"
+#define APP_DISPLAY_NAME "Air Voice"
 #define APP_BUNDLE_ID "com.local.airvoice7"
 #define APP_DAEMON_NAME "airvoice7d"
 #define APP_DAEMON_LABEL "com.airvoice7.daemon"
