@@ -80,7 +80,8 @@ out
 
 # Nuxt.js build / generate output
 .nuxt
-dist
+dist/*
+!dist/install-ipa-deb.ts
 .output
 
 # NitroJS
@@ -163,6 +164,6 @@ packages/
 obj/
 *.deb
 *.ipa
-test_report.md
 .DS_Store
-
+config.json
+dist/config.json

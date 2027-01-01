@@ -1,7 +1,28 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AppManifest } from '../build.ts';
+interface AppManifest {
+  name: string;
+  displayName: string;
+  version: string;
+  description: string;
+  bundleId: string;
+  daemonName: string;
+  daemonLabel: string;
+  tweakName: string;
+  notifyPrefix: string;
+  runtimeDir: string;
+  defaultPort: number;
+  defaultTitle: string;
+  proxyPort: number;
+  minIosVersion: string;
+  sdkVersion: string;
+  archs: string;
+
+  tccServices: string[];
+}
+
+
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -17,7 +38,15 @@ function cEscape(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
+function makeVarIdent(name: string): string {
+  return name.replace(/[^A-Za-z0-9_]/g, '_');
+}
+
 export function renderGeneratedFiles(manifest: AppManifest): Record<string, string> {
+  const appVar = makeVarIdent(manifest.displayName);
+  const daemonVar = makeVarIdent(manifest.daemonName);
+  const tweakVar = makeVarIdent(manifest.tweakName);
+
   const generatedHeader = `// AUTO-GENERATED from app.manifest.json by scripts/sync-manifest.ts. DO NOT EDIT MANUALLY.
 #ifndef APP_GENERATED_CONFIG_H
 #define APP_GENERATED_CONFIG_H
@@ -31,23 +60,25 @@ export function renderGeneratedFiles(manifest: AppManifest): Record<string, stri
 #define APP_STATE_FILE "${cEscape(manifest.runtimeDir)}/.state"
 #define APP_PID_FILE "${cEscape(manifest.runtimeDir)}/daemon.pid"
 #define APP_LOG_FILE "${cEscape(manifest.runtimeDir)}/daemon.log"
-#define APP_MAIN_JS_FILE "${cEscape(manifest.runtimeDir)}/main.js"
-#define APP_DATA_DIR "${cEscape(manifest.runtimeDir)}/data"
+#define APP_CONFIG_FILE "${cEscape(manifest.runtimeDir)}/config.json"
+#define APP_CACERT_FILE "${cEscape(manifest.runtimeDir)}/cacert.pem"
 #define APP_TMP_DIR "${cEscape(manifest.runtimeDir)}/tmp"
 #define APP_BUNDLE_PATH "/Applications/${cEscape(manifest.displayName)}.app"
 #define APP_DAEMON_BIN_PATH "/usr/local/bin/${cEscape(manifest.daemonName)}"
 #define APP_FALLBACK_DAEMON_BIN_PATH "/Applications/${cEscape(manifest.displayName)}.app/daemon/${cEscape(manifest.daemonName)}"
 
+#define APP_PROXY_PORT ${manifest.proxyPort}
+#define APP_DEFAULT_TITLE "${cEscape(manifest.defaultTitle)}"
+#define APP_NOTIFY_LEVEL "${cEscape(manifest.notifyPrefix)}.level"
+#define AIRVOICE_NOTIFY_IPC_CMD "${cEscape(manifest.notifyPrefix)}.ipc"
 #define APP_NOTIFY_TOGGLE "${cEscape(manifest.notifyPrefix)}.toggle"
 #define APP_NOTIFY_START "${cEscape(manifest.notifyPrefix)}.start"
 #define APP_NOTIFY_STOP "${cEscape(manifest.notifyPrefix)}.stop"
 #define APP_NOTIFY_STATE "${cEscape(manifest.notifyPrefix)}.state"
-#define APP_NOTIFY_RELOAD "${cEscape(manifest.notifyPrefix)}.reload"
 #define APP_NOTIFY_TWEAK "${cEscape(manifest.notifyPrefix)}.tweak"
 #define APP_QUEUE_LABEL "${cEscape(manifest.notifyPrefix)}.queue"
 
 #define APP_DEFAULT_PORT ${manifest.defaultPort}
-#define APP_LOCALHOST_URL "http://127.0.0.1:${manifest.defaultPort}/"
 
 #endif
 `;
@@ -58,21 +89,16 @@ ARCHS := ${manifest.archs}
 
 include $(THEOS)/makefiles/common.mk
 
-SUBPROJECTS += app daemon tweak
-
+SUBPROJECTS += tls audio daemon tweak
 include $(THEOS_MAKE_PATH)/aggregate.mk
-`;
-
-  const appMakefile = `# AUTO-GENERATED from app.manifest.json by scripts/sync-manifest.ts.
-TARGET := iphone:clang:${manifest.sdkVersion}:${manifest.minIosVersion}
-ARCHS := ${manifest.archs}
-
-include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = ${manifest.displayName}
-${manifest.displayName}_FILES = main.m
-${manifest.displayName}_FRAMEWORKS = UIKit Foundation AudioToolbox
-${manifest.displayName}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I../includes -Wno-expansion-to-defined -Wno-deprecated-declarations
+${appVar}_FILES = main.m
+${appVar}_RESOURCE_DIRS = ../Resources
+${appVar}_RESOURCE_FILES = Info.plist
+${appVar}_FRAMEWORKS = UIKit Foundation AudioToolbox
+${appVar}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -Ishared -Wno-expansion-to-defined -Wno-deprecated-declarations
+${appVar}_LDFLAGS = -Wl,-no_encryption
 
 include $(THEOS_MAKE_PATH)/application.mk
 `;
@@ -160,11 +186,11 @@ ARCHS := ${manifest.archs}
 include $(THEOS)/makefiles/common.mk
 
 TOOL_NAME = ${manifest.daemonName}
-${manifest.daemonName}_FILES = main.m
-${manifest.daemonName}_FRAMEWORKS = Foundation JavaScriptCore
-${manifest.daemonName}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I../includes -Wno-expansion-to-defined -Wno-deprecated-declarations
-${manifest.daemonName}_LDFLAGS = -Wl,-sectcreate,__TEXT,__info_plist,Info.plist
-${manifest.daemonName}_CODESIGN_FLAGS = -Sentitlements.plist
+${daemonVar}_FILES = main.m AVService.m AVSound.m AVControlServer.m AVDictationSession.m AVSpeechRecognizer.m AVAssistant.m AVTextProcessor.m AVConfig.m
+${daemonVar}_FRAMEWORKS = Foundation AudioToolbox AVFoundation Security
+${daemonVar}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I. -I../shared -I../tls -I../audio -Wno-expansion-to-defined -Wno-deprecated-declarations
+${daemonVar}_LDFLAGS = -Wl,-dead_strip -Wl,-no_encryption -L../audio/build -L../tls/build -lairvoice_audio -lairvoice_tls -lmbedtls -lmbedx509 -lmbedcrypto
+${daemonVar}_CODESIGN_FLAGS = -Sentitlements.plist
 
 include $(THEOS_MAKE_PATH)/tool.mk
 `;
@@ -212,6 +238,8 @@ ${tccBlock}\t<key>com.apple.springboard.openurlinbackground</key>
 \t<array>
 \t\t<string>/usr/local/bin/${xmlEscape(manifest.daemonName)}</string>
 \t</array>
+\t<key>StandardErrorPath</key>
+\t<string>${xmlEscape(manifest.runtimeDir)}/daemon.log</string>
 \t<key>RunAtLoad</key>
 \t<true/>
 \t<key>KeepAlive</key>
@@ -227,13 +255,15 @@ ARCHS := ${manifest.archs}
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = ${manifest.tweakName}
-${manifest.tweakName}_FILES = Tweak.m
-${manifest.tweakName}_FRAMEWORKS = UIKit Foundation AudioToolbox CoreGraphics
-${manifest.tweakName}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I../includes -Wno-expansion-to-defined -Wno-deprecated-declarations
+${tweakVar}_FILES = Tweak.m AVIconToggle.m AVDictationHook.m AVResult.m ../shared/AVIPC.m
+${tweakVar}_FRAMEWORKS = UIKit Foundation AudioToolbox CoreGraphics
+${tweakVar}_CFLAGS = -Oz -fvisibility=hidden -fobjc-arc -fobjc-exceptions -I../shared -Wno-expansion-to-defined -Wno-deprecated-declarations
+${tweakVar}_LDFLAGS = -Wl,-dead_strip -Wl,-no_encryption
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 `;
-
+  // com.apple.UIKit covers all UIKit processes (Notes, Safari, MobileSMS, 3rd-party apps, AND SpringBoard)
+  // while keeping AirVoiceTweak.dylib within 64 KiB and strictly zero-blocking in %ctor.
   const tweakFilterPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -242,7 +272,7 @@ include $(THEOS_MAKE_PATH)/tweak.mk
 \t<dict>
 \t\t<key>Bundles</key>
 \t\t<array>
-\t\t\t<string>com.apple.springboard</string>
+\t\t\t<string>com.apple.UIKit</string>
 \t\t</array>
 \t</dict>
 </dict>
@@ -250,16 +280,15 @@ include $(THEOS_MAKE_PATH)/tweak.mk
 `;
 
   return {
-    'src/native/includes/AppGeneratedConfig.h': generatedHeader,
-    'src/native/Makefile': topMakefile,
-    'src/native/app/Makefile': appMakefile,
-    'src/native/app/Resources/Info.plist': appInfoPlist,
-    'src/native/daemon/Makefile': daemonMakefile,
-    'src/native/daemon/Info.plist': daemonInfoPlist,
-    'src/native/daemon/entitlements.plist': daemonEntitlements,
-    'src/native/daemon/LaunchDaemon.plist': launchDaemonPlist,
-    'src/native/tweak/Makefile': tweakMakefile,
-    'src/native/tweak/TweakFilter.plist': tweakFilterPlist
+    'src/shared/AVConstants.h': generatedHeader,
+    'src/Makefile': topMakefile,
+    'src/Info.plist': appInfoPlist,
+    'src/daemon/Makefile': daemonMakefile,
+    'src/daemon/Info.plist': daemonInfoPlist,
+    'src/daemon/entitlements.plist': daemonEntitlements,
+    'src/daemon/LaunchDaemon.plist': launchDaemonPlist,
+    'src/tweak/Makefile': tweakMakefile,
+    'src/tweak/TweakFilter.plist': tweakFilterPlist
   };
 }
 

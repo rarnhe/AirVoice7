@@ -21,7 +21,6 @@ fields = {
     'DAEMON_LABEL': m['daemonLabel'],
     'TWEAK_NAME': m['tweakName'],
     'RUNTIME_DIR': m['runtimeDir'],
-    'JS_BUNDLE_NAME': m['jsBundleName'],
     'TCC_SERVICES': ' '.join(m.get('tccServices', []))
 }
 for k, v in fields.items():
@@ -91,7 +90,7 @@ if [ ! -f "$THEOS/makefiles/common.mk" ] || [ ! -d "$THEOS/vendor/include" ] || 
 fi
 mkdir -p "$THEOS/vendor/include/.git" "$THEOS/vendor/lib/.git"
 
-if [ ! -d "$THEOS/sdks/iPhoneOS11.4.sdk/System/Library/Frameworks/JavaScriptCore.framework" ]; then
+if [ ! -d "$THEOS/sdks/iPhoneOS11.4.sdk/System/Library/Frameworks/Foundation.framework" ]; then
   echo "[theos] Installing iPhoneOS11.4.sdk..."
   mkdir -p "$THEOS/sdks"
   tar -xJf "$cache_dir/iPhoneOS11.4.sdk.tar.xz" -C "$THEOS/sdks"
@@ -119,17 +118,25 @@ if ! command -v ldid >/dev/null 2>&1; then
   chmod 0755 "$HOME/.local/bin/ldid"
 fi
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-cp -R "$project/src/native/." "$work/"
+export AIRVOICE_CACHE_DIR="$cache_dir"
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+cp -R "$project/src" "$project/Resources" "$stage/"
+work="$stage/src"
+cp -R "$project/vendor" "$work/vendor"
 cd "$work"
 
 make clean >/dev/null 2>&1 || true
 make FINALPACKAGE=1
 
-app_bundle=$(find "$work/app/.theos/obj" -maxdepth 3 -name "${APP_NAME}.app" -type d | head -n 1)
-daemon_bin=$(find "$work/daemon/.theos/obj" -maxdepth 3 -name "$DAEMON_NAME" -type f | head -n 1)
-tweak_dylib=$(find "$work/tweak/.theos/obj" -maxdepth 3 -name "${TWEAK_NAME}.dylib" -type f | head -n 1)
+app_bundle=$(find "$work" -path "*/.theos/obj/*" -not -path "*.dSYM*" -name "${APP_NAME}.app" -type d | awk -F/ '{print NF, $0}' | sort -n | cut -d' ' -f2- | head -n 1)
+daemon_bin=$(find "$work" -path "*/.theos/obj/*" -not -path "*.dSYM*" -name "$DAEMON_NAME" -type f | awk -F/ '{print NF, $0}' | sort -n | cut -d' ' -f2- | head -n 1)
+tweak_dylib=$(find "$work" -path "*/.theos/obj/*" -not -path "*.dSYM*" -name "${TWEAK_NAME}.dylib" -type f | awk -F/ '{print NF, $0}' | sort -n | cut -d' ' -f2- | head -n 1)
+
+if [ -z "$app_bundle" ] || [ -z "$daemon_bin" ] || [ -z "$tweak_dylib" ]; then
+  echo "ERROR: Missing Theos build output (app=$app_bundle, daemon=$daemon_bin, tweak=$tweak_dylib)" >&2
+  exit 1
+fi
 
 ldid -S"$work/daemon/entitlements.plist" "$daemon_bin"
 ldid -S "$tweak_dylib"
@@ -137,17 +144,31 @@ ldid -S "$tweak_dylib"
 mkdir -p "$project/dist"
 rm -f "$project/dist/${APP_NAME}.ipa" "$project/dist/${BUNDLE_ID}_${APP_VERSION}_iphoneos-arm.deb"
 
+# Resolve Mozilla CA bundle (from src/tls/cacert.pem or system fallback)
+cacert_src=""
+if [ -f "$work/tls/cacert.pem" ]; then
+  cacert_src="$work/tls/cacert.pem"
+elif [ -f "/etc/ssl/certs/ca-certificates.crt" ]; then
+  cacert_src="/etc/ssl/certs/ca-certificates.crt"
+fi
+
 # 1. Self-contained .ipa (strips .dSYM before ldid to prevent signing crash).
 mkdir -p "$work/Payload"
 cp -R "$app_bundle" "$work/Payload/${APP_NAME}.app"
 rm -rf "$work/Payload/${APP_NAME}.app/"*.dSYM
-cp -R "$work/app/Resources/." "$work/Payload/${APP_NAME}.app/"
+# Theos installs both Info.plist and the root Resources in the app.
+cmp "$work/Info.plist" "$app_bundle/Info.plist"
+for icon in "$stage/Resources/"*.png; do
+  cmp "$icon" "$app_bundle/${icon##*/}"
+done
 mkdir -p "$work/Payload/${APP_NAME}.app/daemon"
 cp "$daemon_bin" "$work/Payload/${APP_NAME}.app/daemon/$DAEMON_NAME"
 cp "$tweak_dylib" "$work/Payload/${APP_NAME}.app/daemon/${TWEAK_NAME}.dylib"
 cp "$work/tweak/TweakFilter.plist" "$work/Payload/${APP_NAME}.app/daemon/${TWEAK_NAME}.plist"
 cp "$work/daemon/LaunchDaemon.plist" "$work/Payload/${APP_NAME}.app/daemon/${DAEMON_LABEL}.plist"
-cp "$project/dist/$JS_BUNDLE_NAME" "$work/Payload/${APP_NAME}.app/daemon/main.js"
+if [ -n "$cacert_src" ]; then
+  cp "$cacert_src" "$work/Payload/${APP_NAME}.app/daemon/cacert.pem"
+fi
 chmod 0755 "$work/Payload/${APP_NAME}.app/${APP_NAME}" "$work/Payload/${APP_NAME}.app/daemon/$DAEMON_NAME" "$work/Payload/${APP_NAME}.app/daemon/${TWEAK_NAME}.dylib"
 ldid -S "$work/Payload/${APP_NAME}.app/${APP_NAME}"
 
@@ -171,7 +192,10 @@ if command -v dpkg-deb >/dev/null 2>&1; then
   cp "$tweak_dylib" "$debroot/Library/MobileSubstrate/DynamicLibraries/${TWEAK_NAME}.dylib"
   cp "$work/tweak/TweakFilter.plist" "$debroot/Library/MobileSubstrate/DynamicLibraries/${TWEAK_NAME}.plist"
   cp "$work/daemon/LaunchDaemon.plist" "$debroot/Library/LaunchDaemons/${DAEMON_LABEL}.plist"
-  cp "$project/dist/$JS_BUNDLE_NAME" "$debroot${RUNTIME_DIR}/main.js"
+  if [ -n "$cacert_src" ]; then
+    cp "$cacert_src" "$debroot${RUNTIME_DIR}/cacert.pem"
+    chmod 0644 "$debroot${RUNTIME_DIR}/cacert.pem"
+  fi
 
   chmod 0755 \
     "$debroot/DEBIAN" \
@@ -180,8 +204,7 @@ if command -v dpkg-deb >/dev/null 2>&1; then
     "$debroot/Library/MobileSubstrate/DynamicLibraries/${TWEAK_NAME}.dylib"
   chmod 0644 \
     "$debroot/Library/LaunchDaemons/${DAEMON_LABEL}.plist" \
-    "$debroot/Library/MobileSubstrate/DynamicLibraries/${TWEAK_NAME}.plist" \
-    "$debroot${RUNTIME_DIR}/main.js"
+    "$debroot/Library/MobileSubstrate/DynamicLibraries/${TWEAK_NAME}.plist"
 
   cat > "$debroot/DEBIAN/control" << EOF
 Package: ${BUNDLE_ID}
@@ -206,12 +229,27 @@ fi"
   cat > "$debroot/DEBIAN/postinst" << EOF
 #!/bin/sh
 set -e
-mkdir -p "${RUNTIME_DIR}" "${RUNTIME_DIR}/data" "${RUNTIME_DIR}/tmp"
+mkdir -p "${RUNTIME_DIR}" "${RUNTIME_DIR}/tmp"
 if [ ! -f "${RUNTIME_DIR}/.state" ]; then
   printf "0" > "${RUNTIME_DIR}/.state"
 fi
+if [ ! -f "${RUNTIME_DIR}/config.json" ]; then
+  cat > "${RUNTIME_DIR}/config.json" << 'CFGEOF'
+{
+  "asrUrl": "https://api.siliconflow.cn/v1/audio/transcriptions",
+  "asrApiKey": "",
+  "asrModel": "FunAudioLLM/SenseVoiceSmall",
+  "llmUrl": "https://api.deepseek.com/chat/completions",
+  "llmApiKey": "",
+  "llmModel": "deepseek-chat",
+  "wakePrefixes": ["问一下", "翻译成英文", "翻译成中文", "润色"],
+  "timeoutMs": 15000
+}
+CFGEOF
+fi
 chown -R mobile:mobile "${RUNTIME_DIR}" 2>/dev/null || true
-chmod 0755 "${RUNTIME_DIR}" "${RUNTIME_DIR}/data" "${RUNTIME_DIR}/tmp"
+chmod 0755 "${RUNTIME_DIR}" "${RUNTIME_DIR}/tmp"
+chmod 0600 "${RUNTIME_DIR}/config.json"
 ${tcc_postinst}
 chown root:wheel \
   "/Library/LaunchDaemons/${DAEMON_LABEL}.plist" \
@@ -249,4 +287,4 @@ EOF
 fi
 
 echo "Built flat iOS 7 deliverables in $project/dist:"
-ls -lh "$project/dist/${APP_NAME}.ipa"
+ls -lh "$project/dist/${APP_NAME}.ipa" "$project/dist/${BUNDLE_ID}_${APP_VERSION}_iphoneos-arm.deb"
