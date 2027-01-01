@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -25,8 +25,18 @@ async function main(): Promise<void> {
   assert.equal(manifest.defaultPort, 18080);
   assert.equal(manifest.proxyPort, 8080);
   assert.equal(manifest.daemonLabel, 'com.airvoice7.daemon');
+  for (const obsolete of ['assets', 'src/app', 'src/Resources']) assert(!existsSync(obsolete), obsolete);
+  const top = readFileSync('src/Makefile', 'utf8');
+  assert.match(top, /^SUBPROJECTS \+= tls audio daemon tweak$/m);
+  assert.match(top, /^AirVoice7_RESOURCE_DIRS = \.\.\/Resources$/m);
+  assert.match(top, /^AirVoice7_RESOURCE_FILES = Info\.plist$/m);
+  const icons = readdirSync('Resources');
+  for (const name of ['Icon-60@2x', 'Icon-76', 'Icon-76@2x', 'Icon-On-60@2x', 'Icon-On-76',
+    'Icon-On-76@2x', 'Icon-Small-40', 'Icon-Small-40@2x', 'icon-off', 'icon-on']) {
+    assert(icons.includes(name + '.png'), name);
+  }
   const modules: Record<string, string[]> = {
-    app: ['main.m', 'Info.plist'],
+    '.': ['main.m', 'AppRuntime.h', 'Info.plist'],
     tweak: ['Tweak.m', 'AVIconToggle.m', 'AVDictationHook.m', 'AVResult.m'],
     daemon: ['main.m', 'AVService.m', 'AVSound.m', 'AVDictationSession.m', 'AVSpeechRecognizer.m',
       'AVAssistant.m', 'AVTextProcessor.m', 'AVConfig.m', 'AVControlServer.m'],

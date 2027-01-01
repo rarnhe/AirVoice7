@@ -63,6 +63,10 @@ jobs:
           test -s "$tweak"
           test -s "$daemon"
           test -s "$app_bin"
+          for file in src/Info.plist Resources/*.png; do
+            cmp "$file" "$tmp/ipa/Payload/AirVoice7.app/${file##*/}"
+            cmp "$file" "$tmp/deb/Applications/AirVoice7.app/${file##*/}"
+          done
 
           test -z "$(find "$tmp" -iname '*.js' -print -quit)"
           tweak_size=$(wc -c < "$tweak" | tr -d ' ')

@@ -152,6 +152,14 @@ async function prestageTheosArchives(projectRoot: string): Promise<void> {
 
 async function main(): Promise<void> {
   syncManifest(ROOT, false);
+  // Check the flat source layout on the host before downloading tools or entering WSL.
+  for (const file of ['src/main.m', 'src/AppRuntime.h', 'src/Info.plist', 'src/Makefile']) {
+    if (!fs.statSync(path.join(ROOT, file), { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`Missing iOS app input: ${file}`);
+    }
+  }
+  const resources = fs.readdirSync(path.join(ROOT, 'Resources'));
+  if (!resources.some(name => name.endsWith('.png'))) throw new Error('No app icons in Resources/');
   await prestageTheosArchives(ROOT);
 
   const env = makeBashEnv();

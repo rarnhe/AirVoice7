@@ -119,9 +119,10 @@ if ! command -v ldid >/dev/null 2>&1; then
 fi
 
 export AIRVOICE_CACHE_DIR="$cache_dir"
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-cp -R "$project/src/." "$work/"
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+cp -R "$project/src" "$project/Resources" "$stage/"
+work="$stage/src"
 cp -R "$project/vendor" "$work/vendor"
 cd "$work"
 
@@ -155,12 +156,11 @@ fi
 mkdir -p "$work/Payload"
 cp -R "$app_bundle" "$work/Payload/${APP_NAME}.app"
 rm -rf "$work/Payload/${APP_NAME}.app/"*.dSYM
-if [ -f "$work/app/Info.plist" ]; then
-  cp -f "$work/app/Info.plist" "$work/Payload/${APP_NAME}.app/Info.plist"
-fi
-if [ -d "$work/app/Resources" ]; then
-  cp -f "$work/app/Resources/"*.png "$work/Payload/${APP_NAME}.app/" 2>/dev/null || true
-fi
+# Theos installs both Info.plist and the root Resources in the app.
+cmp "$work/Info.plist" "$app_bundle/Info.plist"
+for icon in "$stage/Resources/"*.png; do
+  cmp "$icon" "$app_bundle/${icon##*/}"
+done
 mkdir -p "$work/Payload/${APP_NAME}.app/daemon"
 cp "$daemon_bin" "$work/Payload/${APP_NAME}.app/daemon/$DAEMON_NAME"
 cp "$tweak_dylib" "$work/Payload/${APP_NAME}.app/daemon/${TWEAK_NAME}.dylib"

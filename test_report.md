@@ -5,7 +5,7 @@
 | 本地检查 | 结果 |
 | --- | --- |
 | npm run check:manifest、npm run typecheck | 通过 |
-| npm test | 通过。覆盖六个目录及编译清单、控制路由、PCM 电平、录音时长、WAV 校验、诊断脚本成功和空文本路径 |
+| npm test | 通过。覆盖应用入口、五个模块目录、图标及编译清单、控制路由、PCM 电平、录音时长、WAV 校验、诊断脚本成功和空文本路径 |
 | npm run build:ios7 | 补齐 rsync 和 libpopt 后通过，生成 AirVoice7.ipa 和 com.local.airvoice7_1.0.0_iphoneos-arm.deb |
 | 运行 CI 的安装包验收脚本 | 通过。对比 IPA 与 DEB 中的守护进程和插件，分别逐字节一致。两个包均无 JS，Tweak 57392 字节，守护进程无 UIKit、JavaScriptCore 及被禁符号，内嵌 Info.plist 与麦克风签名检查通过 |
 
@@ -42,3 +42,10 @@ macOS 的 tests/result.m 使用模拟键盘和编辑器，运行实际的 Finish
 macOS 的 tests/result.m 新增连续三轮启动和完成。测试运行插件的启动、停止、主队列回调和结果交付代码，用替身模拟系统控制器和本地网络。检查没有编辑器占位符时也能结束等待、仅在绑定同一连接时调用备用方法、启动确认前点击完成、每轮只写一次、插件不发送额外 /cancel、连接切换后不关闭新会话。执行结果见本提交的 Actions。
 
 真机待验收。请在备忘录和 Safari 的同一输入框连续听写三次，文字出现后立即再次按键，不切换输入框。每轮应看到光标转圈消失，下一轮应重新出现系统动画和开始音。若仍无法启动，核对 NATIVE_WAIT_END、SESSION_RELEASE 和下一轮启动方法的 hit 记录。
+
+## 应用目录扁平化及功能回归
+
+- 以 5914aa5 的本地构建产物为基线。应用源文件、配置和 10 张图标均原样移动。删除的两张重复图标分别与 Icon-76@2x.png 和 Icon-On-76@2x.png 逐字节一致。
+- 本地通过 npm run check:manifest、npm run typecheck、npm test、npm run build:ios7 和 CI 解包检查。清单同步后只生成一个 src/Makefile，应用与四个子项目均完成构建。
+- 用 unzip 和 dpkg-deb -R 分别展开新旧 IPA 与 DEB，比较 57 个路径条目及权限，再用 diff -qr 比较全部解包文件。两次比较均无差异，覆盖主程序、插件、守护进程、图标、配置和安装脚本。未比较压缩容器的时间戳。
+- CI 新增逐个比对两个包内的 Info.plist 和全部 PNG。此次没有改动设备运行逻辑，也没有重新进行 iPad 实机测试。

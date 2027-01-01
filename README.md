@@ -6,7 +6,10 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| src/app、src/tweak | 桌面开关、图标、系统听写动画和取消音 |
+| src/main.m、src/AppRuntime.h、src/Info.plist | 无界面应用入口、运行时辅助方法和应用配置 |
+| Resources | 应用图标和开关状态图标 |
+| src/Makefile | 由清单生成，编译应用并调度 tls、audio、daemon、tweak 四个子项目 |
+| src/tweak | 桌面开关、图标切换、系统听写动画和取消音 |
 | src/daemon | 常驻服务、开始与结束提示音、录音会话、识别、AI 及文本处理 |
 | src/audio、src/tls | 内存录音与 HTTP 客户端 |
 | src/shared | 生成的常量、通信协议、回环请求及 Plist 备用通道 |
