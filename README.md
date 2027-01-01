@@ -140,11 +140,12 @@ ssh root@<设备局域网IP> "dpkg -i /var/root/com.local.airvoice7_1.0.0_iphone
 
 PR #2 的设备端更新需安装新版 DEB，重启 SpringBoard 并重新打开输入应用。提示音沿用录音会话，优先使用 PlayAndRecord，静音开关打开时也可能发声。查看 airvoice7d 的 outputs、volume、progress 及 timeout 日志。
 
-键盘插件在主线程清理当前输入框的听写占位符，再次核对键盘和输入框后调用一次 `insertText:`。取消、识别失败或输入框变化时不写入文字。系统已移除的占位符不会重复清理。
+ASR 成功后，插件先通知系统听写控制器结束等待。若仍在运行或运行状态未知，只有活动控制器和连接均匹配时才调用 cancelDictation。该操作不会向守护进程发送取消命令。插件随后在主线程清理当前输入框剩余的听写占位符，再次核对键盘和输入框后调用一次 `insertText:`。取消、识别失败或输入框变化时不写入文字。系统已移除的占位符不会重复清理。
 
-若点「完成」后退回桌面，按同一个 session 编号检查前台应用的 `[AVT]` 日志。
+若文字出现后仍转圈、无法再次启动或点「完成」后退回桌面，按同一个 session 编号检查前台应用的 `[AVT]` 日志。
 
 - `ASR_SUCCESS` 表示插件收到非空文本，只记录字数。
+- `NATIVE_WAIT_END` 中 notified 表示已发送系统取消回调，fallback 表示调用了控制器的取消方法。running 为 0 表示系统报告已停止，1 表示仍在运行，-1 表示无法查询。连接已切换时记录 `NATIVE_WAIT_SKIP`。
 - `FINISH_BEGIN` 后的 `PLACEHOLDER_REMOVE_BEGIN/END` 标记清理阶段。没有待清理的占位符也会经过此阶段。
 - `TEXT_INSERT_BEGIN/END` 标记调用键盘插入方法及返回。若发生 Objective-C 异常，记录 `FINISH_EXCEPTION`，避免重试造成重复输入。
 - `SESSION_RELEASE` 表示本次会话已释放。若中途退出，请保留最后一条日志和同一时刻的前台应用崩溃报告。

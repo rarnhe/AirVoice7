@@ -67,14 +67,18 @@ static void FinishVoice(NSString *text, BOOL cancelled) {
     @try {
         BOOL same = SameTarget(keyboard);
         BOOL insert = same && !cancelled && text.length && [keyboard respondsToSelector:@selector(insertText:)];
-        if (cancelled || !same) {
-            NotifyDelegate1(conn, @selector(dictationConnectionSpeechRecordingDidCancel:));
-        } else if (!text.length) {
-            id delegate = [conn respondsToSelector:@selector(delegate)] ? [conn delegate] : nil;
+        id delegate = [conn respondsToSelector:@selector(delegate)] ? [conn delegate] : nil;
+        if (cancelled || !same || text.length) {
+            @try {
+                AVEndNativeWait(delegate, conn, epoch);
+            } @catch (NSException *exception) {
+                NSLog(@"[AVT] NATIVE_WAIT_EXCEPTION session=%llu name=%@", epoch, exception.name);
+            }
+        } else {
             AVReportFailure(delegate, conn, recordingError);
         }
         NSLog(@"[AVT] PLACEHOLDER_REMOVE_BEGIN session=%llu", epoch);
-        AVClearPlaceholder(insert);
+        AVClearPlaceholder();
         NSLog(@"[AVT] PLACEHOLDER_REMOVE_END session=%llu", epoch);
         if (insert && SameTarget(keyboard)) {
             NSLog(@"[AVT] TEXT_INSERT_BEGIN session=%llu", epoch);

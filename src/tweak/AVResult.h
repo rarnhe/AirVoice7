@@ -3,6 +3,7 @@
 
 void AVTrackInput(id input);
 BOOL AVSameInput(id input);
-void AVClearPlaceholder(BOOL inserting);
+void AVClearPlaceholder(void);
+void AVEndNativeWait(id delegate, id connection, unsigned long long epoch);
 void AVReleaseInput(void);
 void AVReportFailure(id delegate, id connection, BOOL recording);

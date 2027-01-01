@@ -30,6 +30,51 @@ static IMP Checked(id target, SEL sel, const char *args) {
     return method_getImplementation(m);
 }
 
+// The daemon has already finished. Close only UIKit's outstanding request:
+// insertText: supplies plain text, never a native recognition result.
+static int Running(Class cls) {
+    SEL sel = NSSelectorFromString(@"isRunning");
+    Method m = class_getClassMethod(cls, sel);
+    if (!Matches(m, 'B', "") && !Matches(m, 'c', "")) return -1;
+    return ((BOOL (*)(id, SEL))method_getImplementation(m))(cls, sel) ? 1 : 0;
+}
+
+static id ReadObject(id target, NSString *name) {
+    SEL sel = NSSelectorFromString(name);
+    Method m = class_getInstanceMethod(object_getClass(target), sel);
+    if (!Matches(m, '@', "")) return nil;
+    return ((id (*)(id, SEL))method_getImplementation(m))(target, sel);
+}
+
+void AVEndNativeWait(id delegate, id connection, unsigned long long epoch) {
+    Class cls = NSClassFromString(@"UIDictationController");
+    id bound = [delegate isKindOfClass:cls] ? ReadObject(delegate, @"connection") : nil;
+    if (bound && bound != connection) {
+        NSLog(@"[AVT] NATIVE_WAIT_SKIP session=%llu reason=connection_changed", epoch);
+        return;
+    }
+    SEL done = NSSelectorFromString(@"dictationConnectionSpeechRecordingDidCancel:");
+    IMP notify = Checked(delegate, done, "@");
+    if (notify) ((void (*)(id, SEL, id))notify)(delegate, done, connection);
+
+    // Some builds distinguish cancellation during recording from cancellation
+    // during recognition. Never dismiss a different controller or connection.
+    int running = Running(cls);
+    BOOL fallback = NO;
+    if (running != 0 && delegate && ReadObject(cls, @"activeInstance") == delegate &&
+        ReadObject(delegate, @"connection") == connection) {
+        SEL cancel = NSSelectorFromString(@"cancelDictation");
+        IMP stop = Checked(delegate, cancel, "");
+        if (stop) {
+            fallback = YES;
+            ((void (*)(id, SEL))stop)(delegate, cancel);
+            running = Running(cls);
+        }
+    }
+    NSLog(@"[AVT] NATIVE_WAIT_END session=%llu notified=%d fallback=%d running=%d",
+          epoch, notify != NULL, fallback, running);
+}
+
 void AVReportFailure(id delegate, id connection, BOOL recording) {
     SEL sel = NSSelectorFromString(recording ? @"dictationConnection:speechRecordingDidFail:" :
                                   @"dictationConnection:speechRecognitionDidFail:");
@@ -94,13 +139,13 @@ void AVTrackInput(id input) {
     objc_setAssociatedObject(cls, &installed, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-void AVClearPlaceholder(BOOL inserting) {
+void AVClearPlaceholder(void) {
     id owner = editor;
     id token = placeholder;
     if (!token || !owner) return;
     SEL sel = NSSelectorFromString(@"removeDictationResultPlaceholder:willInsertResult:");
     IMP remove = Checked(owner, sel, "@B");
-    if (remove) ((void (*)(id, SEL, id, BOOL))remove)(owner, sel, token, inserting);
+    if (remove) ((void (*)(id, SEL, id, BOOL))remove)(owner, sel, token, NO);
 }
 
 void AVReleaseInput(void) {
