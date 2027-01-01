@@ -56,21 +56,8 @@ static BOOL ParseResponseObj(id obj, const char *path, NSString **outText) {
 __attribute__((noinline))
 static BOOL SendPlistFallbackCommand(const char *cmd, int timeoutMs, NSString **outText) {
     uint64_t seq = ++gIpcSeq;
-    char xml[200];
-    int xmlLen = snprintf(xml, sizeof(xml),
-        "<plist version=\"1.0\"><dict>"
-        "<key>cmd</key><string>%s</string>"
-        "<key>seq</key><integer>%llu</integer>"
-        "</dict></plist>",
-        cmd, (unsigned long long)seq);
-    int pfd = open(AIRVOICE_IPC_CMD_TMP, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (pfd < 0) return NO;
-    ssize_t wn = write(pfd, xml, (size_t)xmlLen);
-    close(pfd);
-    if (wn != xmlLen || rename(AIRVOICE_IPC_CMD_TMP, AIRVOICE_IPC_CMD_PLIST) != 0) {
-        unlink(AIRVOICE_IPC_CMD_TMP);
-        return NO;
-    }
+    NSDictionary *request = @{@"cmd":[NSString stringWithUTF8String:cmd], @"seq":@(seq)};
+    if (![request writeToFile:@AIRVOICE_IPC_CMD_PLIST atomically:YES]) return NO;
     notify_post(AIRVOICE_NOTIFY_IPC_CMD);
     if (cmd[0] == 'c') return YES;
 

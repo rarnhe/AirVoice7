@@ -86,7 +86,7 @@ static NSDictionary *Failure(NSString *message) {
     _recording = NO;
     NSUInteger duration = 0;
     NSData *wav = [audio stopRecordingWithDurationMs:&duration error:&error];
-    // AudioQueue and its recording session have been released. Do not wait
+    // AudioQueue has stopped. Keep the session for output. Do not wait
     // for the network or suppress the end cue for a short/silent recording.
     AVPlayCue(NO, _control, nil);
     AVSpeechRecognizer *job = _active;

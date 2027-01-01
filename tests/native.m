@@ -49,6 +49,8 @@ static int calls;
 
 @implementation AV7AudioRecorder
 + (instancetype)sharedRecorder { return [self new]; }
+- (BOOL)prepareAudioSession:(NSError **)error { return YES; }
+- (void)releaseIdleAudioSession {}
 - (BOOL)startRecording:(NSError **)error { assert(!capturing); starts++; capturing = YES; return YES; }
 - (void)cancelRecording { capturing = NO; }
 - (BOOL)isRecording { return NO; }

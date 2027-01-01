@@ -20,7 +20,7 @@ async function main(): Promise<void> {
   assert.equal(manifest.daemonLabel, 'com.airvoice7.daemon');
   const modules: Record<string, string[]> = {
     app: ['main.m', 'Info.plist'],
-    tweak: ['Tweak.m', 'AVIconToggle.m', 'AVDictationHook.m'],
+    tweak: ['Tweak.m', 'AVIconToggle.m', 'AVDictationHook.m', 'AVResult.m'],
     daemon: ['main.m', 'AVService.m', 'AVSound.m', 'AVDictationSession.m', 'AVSpeechRecognizer.m',
       'AVAssistant.m', 'AVTextProcessor.m', 'AVConfig.m', 'AVControlServer.m'],
     audio: ['AVAudioRecorder.m'],
@@ -34,6 +34,12 @@ async function main(): Promise<void> {
       if (name.endsWith('.m')) assert(makefile.includes(name), name);
     }
   }
+  const sound = readFileSync('src/daemon/AVSound.m', 'utf8');
+  assert(!sound.includes('AVAudioSessionCategoryAmbient'));
+  assert(sound.includes('prepareAudioSession:') && sound.includes('releaseIdleAudioSession'));
+  const recorder = readFileSync('src/audio/AVAudioRecorder.m', 'utf8');
+  const stop = recorder.slice(recorder.indexOf('- (NSData *)stopRecordingWithDurationMs:'), recorder.indexOf('- (void)cancelRecording'));
+  assert(stop.includes('AudioQueueDispose') && !stop.includes('deactivateAudioSessionSafely'));
   let mode = 'idle';
   let empty = false;
   let cancels = 0;

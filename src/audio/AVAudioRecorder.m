@@ -163,6 +163,10 @@ static AV7AudioRecorder *gSharedRecorder = nil;
     }
     if (!categoryOK) {
         sessionErr = nil;
+        categoryOK = [session setCategory:AVAudioSessionCategoryPlayAndRecord error:&sessionErr];
+    }
+    if (!categoryOK) {
+        sessionErr = nil;
         categoryOK = [session setCategory:AVAudioSessionCategoryRecord
                                    withOptions:AVAudioSessionCategoryOptionAllowBluetooth
                                          error:&sessionErr];
@@ -170,10 +174,6 @@ static AV7AudioRecorder *gSharedRecorder = nil;
     if (!categoryOK) {
         sessionErr = nil;
         categoryOK = [session setCategory:AVAudioSessionCategoryRecord error:&sessionErr];
-    }
-    if (!categoryOK) {
-        sessionErr = nil;
-        categoryOK = [session setCategory:AVAudioSessionCategoryPlayAndRecord error:&sessionErr];
     }
     if (!categoryOK) {
         if (outError) {
@@ -199,7 +199,22 @@ static AV7AudioRecorder *gSharedRecorder = nil;
     return YES;
 }
 
+- (BOOL)prepareAudioSession:(NSError **)error {
+    pthread_mutex_lock(&_lifecycleLock);
+    if (!_hasActiveSession) _hasActiveSession = [self configureAndActivateAudioSession:error];
+    BOOL ready = _hasActiveSession;
+    pthread_mutex_unlock(&_lifecycleLock);
+    return ready;
+}
+
+- (void)releaseIdleAudioSession {
+    pthread_mutex_lock(&_lifecycleLock);
+    if (_hasActiveSession && !_audioQueue) [self deactivateAudioSessionSafely];
+    pthread_mutex_unlock(&_lifecycleLock);
+}
+
 - (void)deactivateAudioSessionSafely {
+    _hasActiveSession = NO;
     AVAudioSession *session = [AVAudioSession sharedInstance];
     [session setActive:NO
            withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
@@ -354,7 +369,7 @@ static AV7AudioRecorder *gSharedRecorder = nil;
     uint64_t currentGen = _sessionGeneration;
     pthread_mutex_unlock(&_dataLock);
 
-    if (![self configureAndActivateAudioSession:outError]) {
+    if (!_hasActiveSession && ![self configureAndActivateAudioSession:outError]) {
         pthread_mutex_unlock(&_lifecycleLock);
         return NO;
     }
@@ -517,8 +532,7 @@ static AV7AudioRecorder *gSharedRecorder = nil;
     }
 
     AudioQueueRef queueToDispose = _audioQueue;
-    BOOL shouldDeactivateSession = _hasActiveSession;
-    _hasActiveSession = NO;
+    // Keep the playback route active until AVSound finishes the end cue.
     _sessionGeneration++;
     pthread_mutex_unlock(&_dataLock);
 
@@ -545,9 +559,6 @@ static AV7AudioRecorder *gSharedRecorder = nil;
         AudioQueueDispose(queueToDispose, true);
     }
 
-    if (shouldDeactivateSession) {
-        [self deactivateAudioSessionSafely];
-    }
 
     pthread_mutex_unlock(&_lifecycleLock);
 

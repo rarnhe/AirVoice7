@@ -29,6 +29,10 @@ jobs:
       - if: runner.os == 'macOS'
         run: clang -fobjc-arc -framework Foundation -Isrc/daemon -Isrc/shared -Isrc/tls -Isrc/audio tests/native.m src/daemon/{AVSpeechRecognizer,AVDictationSession,AVTextProcessor,AVConfig,AVAssistant}.m -o /tmp/native && /tmp/native
 
+      - name: Test iOS 7 speech callbacks and placeholder ownership
+        if: runner.os == 'macOS'
+        run: clang -fblocks -fobjc-weak -framework Foundation -Isrc/tweak tests/result.m src/tweak/AVResult.m -o /tmp/result && /tmp/result
+
   build-ios7-native:
     runs-on: ubuntu-24.04
     steps:

@@ -5,6 +5,9 @@ extern NSString * const AirVoiceAudioRecorderErrorDomain;
 @interface AV7AudioRecorder : NSObject
 + (instancetype)sharedRecorder;
 @property (nonatomic, readonly, getter=isRecording) BOOL recording;
+// Shared by both cues and the capture queue. Release after the end cue.
+- (BOOL)prepareAudioSession:(NSError **)error;
+- (void)releaseIdleAudioSession;
 - (BOOL)startRecording:(NSError **)outError;
 - (NSData *)stopRecordingWithDurationMs:(NSUInteger *)outDurationMs error:(NSError **)outError;
 - (void)cancelRecording;

@@ -1,4 +1,6 @@
+#import <objc/runtime.h>
 #import "AVHooks.h"
+#import "AVResult.h"
 #import <AudioToolbox/AudioToolbox.h>
 #include "AirVoiceSession.h"
 typedef NS_ENUM(NSInteger, AirVoiceTweakState) {
@@ -9,6 +11,11 @@ typedef NS_ENUM(NSInteger, AirVoiceTweakState) {
 
 static AirVoiceTweakState gDictationState = AirVoiceTweakStateIdle;
 static id gOwner;
+static BOOL gFinishing;
+static NSString *gLanguage;
+static id Input(id keyboard) {
+    return [keyboard respondsToSelector:@selector(inputDelegate)] ? [keyboard inputDelegate] : ([keyboard respondsToSelector:@selector(delegate)] ? [keyboard delegate] : nil);
+}
 static __weak id gKeyboard;
 static uint64_t gDictationEpoch = 0;
 __attribute__((noinline))
@@ -21,8 +28,6 @@ BOOL IsRecordingActive(void) {
 __attribute__((noinline))
 static void NotifyDelegate1(id conn, SEL sel) {
     id delegate = [conn respondsToSelector:@selector(delegate)] ? [conn delegate] : nil;
-    NSLog(@"[AVT] delegate %s %s supported=%d", object_getClassName(delegate),
-          sel_getName(sel), [delegate respondsToSelector:sel]);
     if ([delegate respondsToSelector:sel])
         ((void (*)(id,SEL,id))[delegate methodForSelector:sel])(delegate,sel,conn);
 }
@@ -31,20 +36,28 @@ static void NotifyDelegate1(id conn, SEL sel) {
 static void FinishVoice(NSString *text, BOOL cancelled) {
     id conn = gOwner;
     if (!conn) return;
+    gFinishing = YES;
     id keyboard = gKeyboard;
+    id input = Input(keyboard);
+    BOOL same = keyboard && keyboard == [NSClassFromString(@"UIKeyboardImpl") activeInstance]
+        && AVSameInput(input);
+    BOOL recordingError = gDictationState != AirVoiceTweakStateProcessing;
     gOwner = nil;
     gKeyboard = nil;
     gDictationEpoch++;
     gDictationState = AirVoiceTweakStateIdle;
-    NSLog(@"[AVT] finish %s", cancelled ? "cancel" : text.length ? "success" : "error");
-    if (cancelled) NotifyDelegate1(conn, @selector(dictationConnectionSpeechRecordingDidCancel:));
-    else if (!text.length) {
-        SEL fail = NSSelectorFromString(@"dictationConnection:didFailWithError:");
-        id d = [conn respondsToSelector:@selector(delegate)] ? [conn delegate] : nil;
-        if ([d respondsToSelector:fail])
-            ((void (*)(id,SEL,id,id))[d methodForSelector:fail])(d,fail,conn,
-                [NSError errorWithDomain:@"AirVoice7" code:1 userInfo:nil]);
-    }
+    id delegate = [conn respondsToSelector:@selector(delegate)] ? [conn delegate] : nil;
+    BOOL delivered = NO;
+    if (cancelled || !same) NotifyDelegate1(conn, @selector(dictationConnectionSpeechRecordingDidCancel:));
+    else if (!text.length) AVReportFailure(delegate, conn, recordingError);
+    else delivered = AVDeliverPhrases(delegate, conn, text, gLanguage);
+    gLanguage = nil;
+    BOOL fallback = same && !cancelled && text.length && !delivered &&
+                    [keyboard respondsToSelector:@selector(insertText:)];
+    NSLog(@"[AVT] finish same=%d native=%d fallback=%d", same, delivered, fallback);
+    AVClearPlaceholder(delivered || fallback);
+    gFinishing = NO;
+    if (delivered || !same) return;
     Class dvCls = NSClassFromString(@"UIDictationView");
 
     id dictView = [dvCls respondsToSelector:@selector(activeInstance)] ? [dvCls activeInstance] : nil;
@@ -54,10 +67,8 @@ static void FinishVoice(NSString *text, BOOL cancelled) {
     } else if ([dictView respondsToSelector:@selector(finishReturnToKeyboard)]) {
         [dictView finishReturnToKeyboard];
     }
-    if (text.length && keyboard && keyboard == [NSClassFromString(@"UIKeyboardImpl") activeInstance]
-        && [keyboard respondsToSelector:@selector(insertText:)]) {
-        [keyboard insertText:text];
-    } else if (text.length) NSLog(@"[AVT] skipped insert: keyboard changed");
+    if (fallback && keyboard == [NSClassFromString(@"UIKeyboardImpl") activeInstance]
+        && Input(keyboard) == input) [keyboard insertText:text];
 }
 
 void CancelBackgroundRecordingOnly(void) {
@@ -93,12 +104,14 @@ static void DispatchAFVoiceOp(id conn, BOOL stop) {
     });
 }
 
-BOOL HandleAFStartSpeech(id conn, BOOL controlsReady) {
-    if (![NSThread isMainThread]) return NO;
+BOOL HandleAFStartSpeech(id conn, BOOL controlsReady, id language) {
+    if (![NSThread isMainThread] || gFinishing) return NO;
     if (gOwner) return gOwner == conn;
     if (!controlsReady || !IsAirVoiceEnabled()) return NO;
     gOwner = conn;
     gKeyboard = [NSClassFromString(@"UIKeyboardImpl") activeInstance];
+    gLanguage = [language isKindOfClass:NSString.class] ? [language copy] : nil;
+    AVTrackInput(Input(gKeyboard));
     gStarting = YES;
     gStopPending = NO;
     gDictationEpoch++;

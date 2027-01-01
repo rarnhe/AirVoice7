@@ -132,6 +132,18 @@ ssh root@<设备局域网IP> "dpkg -i /var/root/com.local.airvoice7_1.0.0_iphone
 
 更新 DEB 后重启 SpringBoard 并重新打开测试应用。用 USB 设备日志工具筛选 `[AVT]`，同时查看前台应用和 airvoice7d 的输出。
 
-1. 查看 `runtime` 给出的连接类、方法和类型编码，结合 `hook`、`skip` 与 `hit` 区分注册和实际调用。高频查询只在第 1、2、4、8… 次打印。预热应调用原实现，检查其后是否命中启动方法。
+1. 查看 `runtime` 给出的实际代理、方法和类型编码，结合 `hook`、`skip` 与 `hit` 区分注册和实际调用。高频查询只在第 1、2、4、8… 次打印。预热应调用原实现，检查其后是否命中启动方法。
 2. 在 airvoice7d 日志中核对 `[AVT] cue`。正常顺序为开始音播放、`cue finished`、`start ok=1`、录音、结束音播放、识别返回。出现 `cue fallback` 表示切换到系统录音提示音。检查静音开关、媒体音量和蓝牙输出。日志不能证明扬声器实际出声。录音不足 200 ms、峰值低于 32 或 RMS 低于 4（16 位采样）会返回错误。
 3. 要绕过键盘独立测试，可把电脑本地 18080 端口转发到 iPad 的 18080，打开 AirVoice7 并退出当前听写。运行 `node scripts/check-dictation.ts --record`，看到 Recording 后说话。它会录制 5 秒并把录音提交给设备已配置的识别服务，请使用无敏感信息的短句。脚本检查 idle → recording → 非空文字 → idle，仅打印字数。端口可通过 IOS_PORT 调整。
+
+### 听写结果与光标旁的等待动画
+
+PR #2 的设备端更新需安装新版 DEB，重启 SpringBoard 并重新打开输入应用。提示音沿用录音会话，优先使用 PlayAndRecord，静音开关打开时也可能发声。查看 airvoice7d 的 outputs、volume、progress 及 timeout 日志。
+
+键盘插件按运行时签名调用 iOS 7 的识别结果代理。查看前台应用的 `[AVT] finish` 记录。
+
+- `native=1` 表示已提交原生短语，交给 UIKit 插入文字。
+- `fallback=1` 表示原生接口不可用，尝试直接插入文字。
+- `same=0` 表示输入目标已经变化，丢弃旧结果。
+
+只跟踪当前编辑器生成的听写占位符。系统已清理时不会再次移除。切换编辑器、取消、识别失败或超时时不向新输入框写入内容。

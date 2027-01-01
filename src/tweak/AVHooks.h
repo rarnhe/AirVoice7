@@ -30,6 +30,6 @@ BOOL IsTargetIcon(__unsafe_unretained id icon);
 void RefreshSpringBoardIcon(void);
 void ToggleInPlace(void);
 BOOL IsRecordingActive(void);
-BOOL HandleAFStartSpeech(id conn, BOOL controlsReady);
+BOOL HandleAFStartSpeech(id conn, BOOL controlsReady, id language);
 void CancelBackgroundRecordingOnly(void);
 BOOL AVHandleControl(id conn, unsigned tag);

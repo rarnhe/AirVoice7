@@ -28,8 +28,6 @@ static void (*orig_SBIconController_iconTapped)(id, SEL, id) = NULL;
 
 // UIDictationController & UIKeyboardImpl original IMPs
 static BOOL (*orig_UIDictationController_supportsInputMode_error)(id, SEL, id, NSError * __autoreleasing *) = NULL;
-static id (*orig_UIDictationController_dictationConnection)(id, SEL) = NULL;
-static void (*orig_UIKeyboardImpl_dismissKeyboard)(id, SEL) = NULL;
 
 #pragma mark - Helpers & State Sync
 
@@ -130,6 +128,7 @@ static AirVoiceDynSlot *FindDynSlot(SEL sel, uint8_t minTag, uint8_t maxTag) {
     return NULL;
 }
 
+__attribute__((noinline))
 static void CountHook(id obj, SEL sel) {
     for (size_t i = 0; i < gDynSlotCount; ++i) {
         AirVoiceDynSlot *slot = &gDynSlots[i];
@@ -189,7 +188,7 @@ static void hook_AFVoid1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretai
 
 static void hook_AFStart2(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id a, __unsafe_unretained id b) {
     CountHook(self, _cmd);
-    if (!HandleAFStartSpeech(self, gCanStop && gCanCancel)) {
+    if (!HandleAFStartSpeech(self, gCanStop && gCanCancel, a)) {
         AirVoiceDynSlot *slot = FindDynSlot(_cmd, 9, 9);
         if (slot && slot->orig) ((void (*)(id, SEL, id, id))slot->orig)(self, _cmd, a, b);
         return;
@@ -198,7 +197,7 @@ static void hook_AFStart2(__unsafe_unretained id self, SEL _cmd, __unsafe_unreta
 
 static void hook_AFStart3(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id a, __unsafe_unretained id b, __unsafe_unretained id c) {
     CountHook(self, _cmd);
-    if (!HandleAFStartSpeech(self, gCanStop && gCanCancel)) {
+    if (!HandleAFStartSpeech(self, gCanStop && gCanCancel, [a isKindOfClass:NSString.class] ? a : c)) {
         AirVoiceDynSlot *slot = FindDynSlot(_cmd, 9, 9);
         if (slot && slot->orig) ((void (*)(id, SEL, id, id, id))slot->orig)(self, _cmd, a, b, c);
         return;
@@ -318,30 +317,6 @@ static BOOL hook_UIDictationController_supportsInputMode_error(__unsafe_unretain
     if (IsAirVoiceEnabled()) { if (err) *err = nil; return YES; }
     return orig_UIDictationController_supportsInputMode_error ? orig_UIDictationController_supportsInputMode_error(self, _cmd, mode, err) : NO;
 }
-static id hook_UIDictationController_dictationConnection(__unsafe_unretained id self, SEL _cmd) {
-    CountHook(self, _cmd);
-    InstallAssistantServicesHooks();
-    id conn = orig_UIDictationController_dictationConnection(self, _cmd);
-    static Class last;
-    Class cls = object_getClass(conn);
-    if (cls && cls != last) {
-        last = cls;
-        unsigned count = 0;
-        Method *methods = class_copyMethodList(cls, &count);
-        for (unsigned i = 0; i < count; ++i)
-            NSLog(@"[AVT] runtime %s %s %s", class_getName(cls),
-                sel_getName(method_getName(methods[i])), method_getTypeEncoding(methods[i]));
-        free(methods);
-        InstallAssistantServicesHooks();
-    }
-    return conn;
-}
-static void hook_UIKeyboardImpl_dismissKeyboard(__unsafe_unretained id self, SEL _cmd) {
-    CountHook(self, _cmd);
-    // UIKit dismisses its keyboard during dictation transitions. Only cancel on explicit cancel, disable or resign.
-    if (orig_UIKeyboardImpl_dismissKeyboard) orig_UIKeyboardImpl_dismissKeyboard(self, _cmd);
-}
-
 static const AirVoiceHookSpec kDictHooks[] = {
     { "isEnabled", (IMP)hook_Bool0, NULL, 1 },
     { "dictationIsFunctional", (IMP)hook_Bool0, NULL, 1 },
@@ -354,12 +329,10 @@ static const AirVoiceHookSpec kDictHooks[] = {
     { "switchToDictationInputMode", (IMP)hook_DictEntryVoid, NULL, 10 },
     { "switchToDictationInputModeWithTouch:", (IMP)hook_DictEntry1, NULL, 10 },
     { "supportsInputMode:error:", (IMP)hook_UIDictationController_supportsInputMode_error, (IMP *)&orig_UIDictationController_supportsInputMode_error, 0 },
-    { "dictationConnection", (IMP)hook_UIDictationController_dictationConnection, (IMP *)&orig_UIDictationController_dictationConnection, 0 }
 };
 
 static const AirVoiceHookSpec kKbdHooks[] = {
     { "shouldShowDictationKey", (IMP)hook_Bool0, NULL, 0 },
-    { "dismissKeyboard", (IMP)hook_UIKeyboardImpl_dismissKeyboard, (IMP *)&orig_UIKeyboardImpl_dismissKeyboard, 0 }
 };
 
 static const AirVoiceHookSpec kAppIconHooks[] = {
