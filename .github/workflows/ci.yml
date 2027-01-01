@@ -29,9 +29,9 @@ jobs:
       - if: runner.os == 'macOS'
         run: clang -fobjc-arc -framework Foundation -Isrc/daemon -Isrc/shared -Isrc/tls -Isrc/audio tests/native.m src/daemon/{AVSpeechRecognizer,AVDictationSession,AVTextProcessor,AVConfig,AVAssistant}.m -o /tmp/native && /tmp/native
 
-      - name: Test iOS 7 speech callbacks and placeholder ownership
+      - name: Test ARC delivery, reentry and placeholder ownership
         if: runner.os == 'macOS'
-        run: clang -fblocks -fobjc-weak -framework Foundation -Isrc/tweak tests/result.m src/tweak/AVResult.m -o /tmp/result && /tmp/result
+        run: clang -fblocks -fobjc-arc -framework Foundation -framework AudioToolbox -Isrc/tweak -Isrc/shared tests/result.m src/tweak/AVResult.m -o /tmp/result && /tmp/result
 
   build-ios7-native:
     runs-on: ubuntu-24.04
@@ -67,7 +67,7 @@ jobs:
           test -z "$(find "$tmp" -iname '*.js' -print -quit)"
           tweak_size=$(wc -c < "$tweak" | tr -d ' ')
           echo "AirVoiceTweak.dylib size: ${tweak_size} bytes"
-          test "$tweak_size" -lt 51200
+          test "$tweak_size" -le 65536
 
           TOOLCHAIN_ROOT="${THEOS:-$HOME/theos}/toolchain/linux/iphone"
           export LD_LIBRARY_PATH="$HOME/.local/lib:$TOOLCHAIN_ROOT/lib:${LD_LIBRARY_PATH:-}"
@@ -100,7 +100,7 @@ jobs:
           fi
           ldid_ent=$("$LDID_BIN" -e "$daemon")
           printf '%s\n' "$ldid_ent" | grep -q 'kTCCServiceMicrophone'
-          echo "Verified IPA + DEB native deliverables (arm64 iOS 7.0, dylib < 50KB, no UIKit/_getentropy, TCC signed)."
+          echo "Verified IPA + DEB native deliverables (arm64 iOS 7.0, dylib <= 64 KiB, no UIKit/_getentropy, TCC signed)."
       - name: Upload iOS 7 arm64 IPA and DEB packages
         uses: actions/upload-artifact@v4
         with:

@@ -31,8 +31,8 @@ static BOOL (*orig_UIDictationController_supportsInputMode_error)(id, SEL, id, N
 
 #pragma mark - Helpers & State Sync
 
+static dispatch_queue_t gNetQueue;
 dispatch_queue_t AirVoiceNetQueue(void) {
-    static dispatch_queue_t gNetQueue;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         gNetQueue = dispatch_queue_create("com.local.airvoice7.tweak.net", DISPATCH_QUEUE_SERIAL);
@@ -188,7 +188,7 @@ static void hook_AFVoid1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretai
 
 static void hook_AFStart2(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id a, __unsafe_unretained id b) {
     CountHook(self, _cmd);
-    if (!HandleAFStartSpeech(self, gCanStop && gCanCancel, a)) {
+    if (!HandleAFStartSpeech(self, gCanStop && gCanCancel)) {
         AirVoiceDynSlot *slot = FindDynSlot(_cmd, 9, 9);
         if (slot && slot->orig) ((void (*)(id, SEL, id, id))slot->orig)(self, _cmd, a, b);
         return;
@@ -197,7 +197,7 @@ static void hook_AFStart2(__unsafe_unretained id self, SEL _cmd, __unsafe_unreta
 
 static void hook_AFStart3(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id a, __unsafe_unretained id b, __unsafe_unretained id c) {
     CountHook(self, _cmd);
-    if (!HandleAFStartSpeech(self, gCanStop && gCanCancel, [a isKindOfClass:NSString.class] ? a : c)) {
+    if (!HandleAFStartSpeech(self, gCanStop && gCanCancel)) {
         AirVoiceDynSlot *slot = FindDynSlot(_cmd, 9, 9);
         if (slot && slot->orig) ((void (*)(id, SEL, id, id, id))slot->orig)(self, _cmd, a, b, c);
         return;

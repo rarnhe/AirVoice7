@@ -6,13 +6,18 @@
 typedef NS_ENUM(NSInteger, AirVoiceTweakState) {
     AirVoiceTweakStateIdle = 0,
     AirVoiceTweakStateRecording = 1,
-    AirVoiceTweakStateProcessing = 2
+    AirVoiceTweakStateProcessing,
+    AirVoiceTweakStateFinishing,
+    AirVoiceTweakStateCleaning
 };
 
 static AirVoiceTweakState gDictationState = AirVoiceTweakStateIdle;
 static id gOwner;
-static BOOL gFinishing;
-static NSString *gLanguage;
+static BOOL gStarting, gStopPending;
+static BOOL IsFinishing(void) {
+    return gDictationState == AirVoiceTweakStateFinishing ||
+           gDictationState == AirVoiceTweakStateCleaning;
+}
 static id Input(id keyboard) {
     return [keyboard respondsToSelector:@selector(inputDelegate)] ? [keyboard inputDelegate] : ([keyboard respondsToSelector:@selector(delegate)] ? [keyboard delegate] : nil);
 }
@@ -32,32 +37,12 @@ static void NotifyDelegate1(id conn, SEL sel) {
         ((void (*)(id,SEL,id))[delegate methodForSelector:sel])(delegate,sel,conn);
 }
 
-// Release ownership before callbacks. UIKit can synchronously re-enter stop/cancel.
-static void FinishVoice(NSString *text, BOOL cancelled) {
-    id conn = gOwner;
-    if (!conn) return;
-    gFinishing = YES;
-    id keyboard = gKeyboard;
-    id input = Input(keyboard);
-    BOOL same = keyboard && keyboard == [NSClassFromString(@"UIKeyboardImpl") activeInstance]
-        && AVSameInput(input);
-    BOOL recordingError = gDictationState != AirVoiceTweakStateProcessing;
-    gOwner = nil;
-    gKeyboard = nil;
-    gDictationEpoch++;
-    gDictationState = AirVoiceTweakStateIdle;
-    id delegate = [conn respondsToSelector:@selector(delegate)] ? [conn delegate] : nil;
-    BOOL delivered = NO;
-    if (cancelled || !same) NotifyDelegate1(conn, @selector(dictationConnectionSpeechRecordingDidCancel:));
-    else if (!text.length) AVReportFailure(delegate, conn, recordingError);
-    else delivered = AVDeliverPhrases(delegate, conn, text, gLanguage);
-    gLanguage = nil;
-    BOOL fallback = same && !cancelled && text.length && !delivered &&
-                    [keyboard respondsToSelector:@selector(insertText:)];
-    NSLog(@"[AVT] finish same=%d native=%d fallback=%d", same, delivered, fallback);
-    AVClearPlaceholder(delivered || fallback);
-    gFinishing = NO;
-    if (delivered || !same) return;
+static BOOL SameTarget(id keyboard) {
+    return keyboard && keyboard == [NSClassFromString(@"UIKeyboardImpl") activeInstance]
+        && AVSameInput(Input(keyboard));
+}
+
+static void ReturnToKeyboard(void) {
     Class dvCls = NSClassFromString(@"UIDictationView");
 
     id dictView = [dvCls respondsToSelector:@selector(activeInstance)] ? [dvCls activeInstance] : nil;
@@ -67,12 +52,53 @@ static void FinishVoice(NSString *text, BOOL cancelled) {
     } else if ([dictView respondsToSelector:@selector(finishReturnToKeyboard)]) {
         [dictView finishReturnToKeyboard];
     }
-    if (fallback && keyboard == [NSClassFromString(@"UIKeyboardImpl") activeInstance]
-        && Input(keyboard) == input) [keyboard insertText:text];
+}
+
+// Keep ownership through all UIKit calls. Stop, cancel and placeholder
+// callbacks can re-enter synchronously on the main thread.
+static void FinishVoice(NSString *text, BOOL cancelled) {
+    if (!gOwner || IsFinishing()) return;
+    id conn = gOwner;
+    id keyboard = gKeyboard;
+    unsigned long long epoch = gDictationEpoch;
+    BOOL recordingError = gDictationState != AirVoiceTweakStateProcessing;
+    gDictationState = AirVoiceTweakStateFinishing;
+    NSLog(@"[AVT] FINISH_BEGIN session=%llu cancelled=%d chars=%lu", epoch, cancelled, (unsigned long)text.length);
+    @try {
+        BOOL same = SameTarget(keyboard);
+        BOOL insert = same && !cancelled && text.length && [keyboard respondsToSelector:@selector(insertText:)];
+        if (cancelled || !same) {
+            NotifyDelegate1(conn, @selector(dictationConnectionSpeechRecordingDidCancel:));
+        } else if (!text.length) {
+            id delegate = [conn respondsToSelector:@selector(delegate)] ? [conn delegate] : nil;
+            AVReportFailure(delegate, conn, recordingError);
+        }
+        NSLog(@"[AVT] PLACEHOLDER_REMOVE_BEGIN session=%llu", epoch);
+        AVClearPlaceholder(insert);
+        NSLog(@"[AVT] PLACEHOLDER_REMOVE_END session=%llu", epoch);
+        if (insert && SameTarget(keyboard)) {
+            NSLog(@"[AVT] TEXT_INSERT_BEGIN session=%llu", epoch);
+            [keyboard insertText:text];
+            NSLog(@"[AVT] TEXT_INSERT_END session=%llu", epoch);
+        }
+        if (same && SameTarget(keyboard)) ReturnToKeyboard();
+    } @catch (NSException *exception) {
+        // Never retry an insertion after an exception: it may have committed.
+        NSLog(@"[AVT] FINISH_EXCEPTION session=%llu name=%@", epoch, exception.name);
+    } @finally {
+        gDictationState = AirVoiceTweakStateCleaning;
+        AVReleaseInput();
+        gKeyboard = nil;
+        gStarting = gStopPending = NO;
+        ++gDictationEpoch;
+        gOwner = nil;
+        gDictationState = AirVoiceTweakStateIdle;
+        NSLog(@"[AVT] SESSION_RELEASE session=%llu", epoch);
+    }
 }
 
 void CancelBackgroundRecordingOnly(void) {
-    if (!gOwner) return;
+    if (!gOwner || IsFinishing()) return;
     dispatch_async(AirVoiceNetQueue(), ^{
         SendLoopbackPost("/cancel", 2000, YES, nil);
     });
@@ -82,8 +108,6 @@ void CancelBackgroundRecordingOnly(void) {
 static void HandleAFStopSpeech(id conn);
 
 // Reserve the connection while /start is pending. A quick Done is deferred until ACK.
-static BOOL gStarting, gStopPending;
-
 static void DispatchAFVoiceOp(id conn, BOOL stop) {
     uint64_t epoch = gDictationEpoch;
     dispatch_async(AirVoiceNetQueue(), ^{
@@ -93,6 +117,8 @@ static void DispatchAFVoiceOp(id conn, BOOL stop) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (epoch != gDictationEpoch || conn != gOwner) return;
             if (!ok || stop) {
+                if (stop && ok && text.length)
+                    NSLog(@"[AVT] ASR_SUCCESS session=%llu chars=%lu", (unsigned long long)epoch, (unsigned long)text.length);
                 FinishVoice(ok ? text : nil, NO);
                 return;
             }
@@ -104,13 +130,13 @@ static void DispatchAFVoiceOp(id conn, BOOL stop) {
     });
 }
 
-BOOL HandleAFStartSpeech(id conn, BOOL controlsReady, id language) {
-    if (![NSThread isMainThread] || gFinishing) return NO;
+BOOL HandleAFStartSpeech(id conn, BOOL controlsReady) {
+    if (![NSThread isMainThread]) return NO;
+    if (IsFinishing()) return YES;
     if (gOwner) return gOwner == conn;
     if (!controlsReady || !IsAirVoiceEnabled()) return NO;
     gOwner = conn;
     gKeyboard = [NSClassFromString(@"UIKeyboardImpl") activeInstance];
-    gLanguage = [language isKindOfClass:NSString.class] ? [language copy] : nil;
     AVTrackInput(Input(gKeyboard));
     gStarting = YES;
     gStopPending = NO;
@@ -128,6 +154,7 @@ static void HandleAFStopSpeech(id conn) {
 }
 
 BOOL AVHandleControl(id conn, unsigned tag) {
+    if (IsFinishing() && conn == gOwner && tag != 6) return YES;
     switch (AVRouteControl(tag, conn == gOwner, gStarting,
                            gDictationState == AirVoiceTweakStateRecording)) {
         case AVForward: return NO;

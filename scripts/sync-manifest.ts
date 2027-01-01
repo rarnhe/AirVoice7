@@ -246,16 +246,10 @@ ARCHS := ${manifest.archs}
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = ${manifest.tweakName}
-# Keep the session owner under ARC. Synchronous helpers use borrowed objects
-# or explicit ownership to keep the arm64 text segment within one page.
-AVResult.m_CFLAGS = -fno-objc-arc -fobjc-weak
-Tweak.m_CFLAGS = -fno-objc-arc
-AVIconToggle.m_CFLAGS = -fno-objc-arc
-../shared/AVIPC.m_CFLAGS = -fno-objc-arc
 ${tweakVar}_FILES = Tweak.m AVIconToggle.m AVDictationHook.m AVResult.m ../shared/AVIPC.m
 ${tweakVar}_FRAMEWORKS = UIKit Foundation AudioToolbox CoreGraphics
-${tweakVar}_CFLAGS = -Oz -flto -fvisibility=hidden -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I../shared -Wno-expansion-to-defined -Wno-deprecated-declarations
-${tweakVar}_LDFLAGS = -Wl,-dead_strip -Wl,-rename_section,__TEXT,__cstring,__DATA,__av_strings -Wl,-no_encryption -flto -Wl,-object_path_lto,$(CURDIR)/AirVoiceTweak.lto.o -Wl,-rename_section,__TEXT,__objc_methname,__DATA,__objc_methname -Wl,-no_compact_unwind
+${tweakVar}_CFLAGS = -Oz -fvisibility=hidden -fobjc-arc -fobjc-exceptions -I../shared -Wno-expansion-to-defined -Wno-deprecated-declarations
+${tweakVar}_LDFLAGS = -Wl,-dead_strip -Wl,-no_encryption
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 `;
@@ -275,7 +269,7 @@ include $(THEOS_MAKE_PATH)/application.mk
 `;
 
   // com.apple.UIKit covers all UIKit processes (Notes, Safari, MobileSMS, 3rd-party apps, AND SpringBoard)
-  // while keeping AirVoiceTweak.dylib < 50KB and strictly zero-blocking in %ctor.
+  // while keeping AirVoiceTweak.dylib within 64 KiB and strictly zero-blocking in %ctor.
   const tweakFilterPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">

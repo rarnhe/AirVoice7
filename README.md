@@ -140,10 +140,11 @@ ssh root@<设备局域网IP> "dpkg -i /var/root/com.local.airvoice7_1.0.0_iphone
 
 PR #2 的设备端更新需安装新版 DEB，重启 SpringBoard 并重新打开输入应用。提示音沿用录音会话，优先使用 PlayAndRecord，静音开关打开时也可能发声。查看 airvoice7d 的 outputs、volume、progress 及 timeout 日志。
 
-键盘插件按运行时签名调用 iOS 7 的识别结果代理。查看前台应用的 `[AVT] finish` 记录。
+键盘插件在主线程清理当前输入框的听写占位符，再次核对键盘和输入框后调用一次 `insertText:`。取消、识别失败或输入框变化时不写入文字。系统已移除的占位符不会重复清理。
 
-- `native=1` 表示已提交原生短语，交给 UIKit 插入文字。
-- `fallback=1` 表示原生接口不可用，尝试直接插入文字。
-- `same=0` 表示输入目标已经变化，丢弃旧结果。
+若点「完成」后退回桌面，按同一个 session 编号检查前台应用的 `[AVT]` 日志。
 
-只跟踪当前编辑器生成的听写占位符。系统已清理时不会再次移除。切换编辑器、取消、识别失败或超时时不向新输入框写入内容。
+- `ASR_SUCCESS` 表示插件收到非空文本，只记录字数。
+- `FINISH_BEGIN` 后的 `PLACEHOLDER_REMOVE_BEGIN/END` 标记清理阶段。没有待清理的占位符也会经过此阶段。
+- `TEXT_INSERT_BEGIN/END` 标记调用键盘插入方法及返回。若发生 Objective-C 异常，记录 `FINISH_EXCEPTION`，避免重试造成重复输入。
+- `SESSION_RELEASE` 表示本次会话已释放。若中途退出，请保留最后一条日志和同一时刻的前台应用崩溃报告。

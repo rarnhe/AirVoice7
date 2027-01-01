@@ -13,6 +13,13 @@ async function main(): Promise<void> {
   for (const file of ['scripts/package-ios.sh', 'src/daemon/Makefile', 'src/daemon/main.m']) {
     assert.doesNotMatch(readFileSync(file, 'utf8'), /JavaScriptCore|JSContext|JS_BUNDLE|bundle\.js/);
   }
+  for (const file of readdirSync('src/tweak').filter(name => /\.[mh]$/.test(name))) {
+    assert.doesNotMatch(readFileSync(join('src/tweak', file), 'utf8'),
+      /AFSpeech(Token|Interpretation|Phrase)|didRecognizePhrases|AVDeliverPhrases/);
+  }
+  const flags = readFileSync('src/tweak/Makefile', 'utf8');
+  assert.match(flags, /-fobjc-arc\b/);
+  assert.doesNotMatch(flags, /-fno-objc-arc/);
   const manifest = JSON.parse(readFileSync('app.manifest.json', 'utf8'));
   assert.equal(manifest.displayName, 'AirVoice7');
   assert.equal(manifest.defaultPort, 18080);

@@ -1,5 +1,8 @@
 #pragma once
+#import <Foundation/Foundation.h>
+#if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
+#endif
 #import "AVProtocol.h"
 @interface NSObject (AirVoicePrivateUIKitAndSB)
 + (instancetype)sharedInstance;
@@ -16,6 +19,7 @@
 - (void)returnToKeyboard;
 - (void)finishReturnToKeyboard;
 - (id)delegate;
+- (id)inputDelegate;
 - (void)dictationConnectionSpeechRecordingWillBegin:(id)connection;
 - (void)dictationConnectionSpeechRecordingDidBegin:(id)connection;
 - (void)dictationConnectionSpeechRecordingDidEnd:(id)connection;
@@ -30,6 +34,6 @@ BOOL IsTargetIcon(__unsafe_unretained id icon);
 void RefreshSpringBoardIcon(void);
 void ToggleInPlace(void);
 BOOL IsRecordingActive(void);
-BOOL HandleAFStartSpeech(id conn, BOOL controlsReady, id language);
+BOOL HandleAFStartSpeech(id conn, BOOL controlsReady);
 void CancelBackgroundRecordingOnly(void);
 BOOL AVHandleControl(id conn, unsigned tag);
