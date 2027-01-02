@@ -5,6 +5,8 @@
 #import "AVHTTPClient.h"
 #include <assert.h>
 #import "AVSound.h"
+#import "AVConstants.h"
+#include <notify.h>
 
 static BOOL holdCue, capturing, shortAudio;
 static int begins, ends, starts, stoppedCues;
@@ -57,16 +59,22 @@ static NSArray *lastLlmMessages;
 }
 @end
 
+static dispatch_block_t mockEndpointHandler;
+static dispatch_queue_t mockEndpointQueue;
+
 @implementation AV7AudioRecorder
 + (instancetype)sharedRecorder { return [self new]; }
 - (BOOL)prepareAudioSession:(NSError **)error { return YES; }
 - (void)releaseIdleAudioSession {}
-- (BOOL)startRecording:(NSError **)error { assert(!capturing); starts++; capturing = YES; return YES; }
-- (void)cancelRecording { capturing = NO; }
+- (BOOL)startRecording:(NSError **)error { assert(!capturing); starts++; capturing = YES; mockEndpointHandler = nil; mockEndpointQueue = nil; return YES; }
+- (void)setEndpointHandler:(dispatch_block_t)handler queue:(dispatch_queue_t)queue { mockEndpointHandler = [handler copy]; mockEndpointQueue = queue; }
+- (void)cancelRecording { capturing = NO; mockEndpointHandler = nil; mockEndpointQueue = nil; }
 - (BOOL)isRecording { return NO; }
 - (NSData *)stopRecordingWithDurationMs:(NSUInteger *)duration error:(NSError **)error {
     assert(capturing);
     capturing = NO;
+    mockEndpointHandler = nil;
+    mockEndpointQueue = nil;
     if (shortAudio) return nil;
     return [NSMutableData dataWithLength:128];
 }
@@ -254,6 +262,36 @@ int main(void) {
             }];
         });
         assert(dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+
+        // siri/start VAD endpoint notification test + stale handler suppression after siri/reset
+        __block int endpointNotified = 0;
+        dispatch_semaphore_t epSem = dispatch_semaphore_create(0);
+        int epToken = NOTIFY_TOKEN_INVALID;
+        notify_register_dispatch(APP_NOTIFY_SIRI_ENDPOINT, &epToken,
+                                 dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^(int t) {
+            (void)t;
+            endpointNotified++;
+            dispatch_semaphore_signal(epSem);
+        });
+        dispatch_sync(q, ^{
+            Expect(s, @"siri/start", @"recording");
+            assert(mockEndpointHandler != nil);
+            assert(mockEndpointQueue == q);
+            dispatch_async(mockEndpointQueue, mockEndpointHandler);
+        });
+        assert(dispatch_semaphore_wait(epSem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+        assert(endpointNotified == 1);
+
+        dispatch_sync(q, ^{
+            Expect(s, @"siri/reset", @"reset");
+            assert(mockEndpointHandler == nil);
+            Expect(s, @"siri/start", @"recording");
+            dispatch_block_t staleEp = [mockEndpointHandler copy];
+            Expect(s, @"siri/reset", @"reset");
+            staleEp();
+        });
+        assert(endpointNotified == 1);
+        if (epToken != NOTIFY_TOKEN_INVALID) notify_cancel(epToken);
     }
     return 0;
 }

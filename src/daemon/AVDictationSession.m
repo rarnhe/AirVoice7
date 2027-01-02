@@ -4,6 +4,7 @@
 #import "AVAudioRecorder.h"
 #import "AVConstants.h"
 #import "AVSound.h"
+#include <notify.h>
 
 static NSDictionary *Failure(NSString *message) {
     return @{@"status":@"error", @"error":message ?: @"Audio error"};
@@ -76,7 +77,8 @@ static NSDictionary *Failure(NSString *message) {
     }
     if (!_enabled) return reply(Failure(@"AirVoice7 is OFF"));
     NSError *error = nil;
-    if ([command isEqual:@"start"]) {
+    BOOL isSiriStart = [command isEqual:@"siri/start"];
+    if ([command isEqual:@"start"] || isSiriStart) {
         if (_active || _pendingNetJobs.count >= 2) return reply(Failure(@"Busy"));
         AVSpeechRecognizer *token = [AVSpeechRecognizer new];
         _active = token;
@@ -88,9 +90,19 @@ static NSDictionary *Failure(NSString *message) {
             NSError *startError = nil;
             self->_recording = [audio startRecording:&startError];
             if (!self->_recording) return [self finish:Failure(startError.localizedDescription)];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC), self->_control, ^{
-                if (self->_active == token && self->_recording) [self cancel];
-            });
+            if (isSiriStart) {
+                __weak typeof(self) weakSelf = self;
+                [audio setEndpointHandler:^{
+                    __strong typeof(weakSelf) strongSelf = weakSelf;
+                    if (strongSelf && strongSelf->_active == token && strongSelf->_recording) {
+                        notify_post(APP_NOTIFY_SIRI_ENDPOINT);
+                    }
+                } queue:self->_control];
+            } else {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC), self->_control, ^{
+                    if (self->_active == token && self->_recording) [self cancel];
+                });
+            }
             self->_pending = nil;
             reply(@{@"status":@"recording"});
         });

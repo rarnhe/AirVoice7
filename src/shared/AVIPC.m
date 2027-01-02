@@ -48,7 +48,7 @@ static BOOL ParseResponseObj(id obj, const char *path, NSString **outText, NSStr
     }
     const char *cmd = path[0] == '/' ? path + 1 : path;
     NSString *expected = cmd[0] == 'c' ? @"cancelled"
-                       : !strcmp(cmd, "start") ? @"recording"
+                       : (!strcmp(cmd, "start") || !strcmp(cmd, "siri/start")) ? @"recording"
                        : !strcmp(cmd, "siri/reset") ? @"reset"
                        : @"ok";
     if (![d[@"status"] isEqual:expected]) return NO;

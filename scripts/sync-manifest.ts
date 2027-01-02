@@ -76,6 +76,7 @@ export function renderGeneratedFiles(manifest: AppManifest): Record<string, stri
 #define APP_NOTIFY_STOP "${cEscape(manifest.notifyPrefix)}.stop"
 #define APP_NOTIFY_STATE "${cEscape(manifest.notifyPrefix)}.state"
 #define APP_NOTIFY_TWEAK "${cEscape(manifest.notifyPrefix)}.tweak"
+#define APP_NOTIFY_SIRI_ENDPOINT "${cEscape(manifest.notifyPrefix)}.siri.endpoint"
 #define APP_QUEUE_LABEL "${cEscape(manifest.notifyPrefix)}.queue"
 
 #define APP_DEFAULT_PORT ${manifest.defaultPort}

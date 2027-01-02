@@ -33,6 +33,7 @@
 - (void)assistantConnectionRequestFinished:(id)connection;
 - (void)setText:(NSString *)text;
 - (void)setSpeakableText:(NSString *)text;
+- (void)setAceId:(NSString *)aceId;
 - (void)setDialogPhase:(NSString *)dialogPhase;
 - (void)setViews:(NSArray *)views;
 @end
@@ -53,5 +54,6 @@ void CancelBackgroundRecordingOnly(void);
 BOOL AVHandleControl(id conn, unsigned tag);
 void HandleAFSiriStartSpeech(__unsafe_unretained id conn);
 void HandleAFSiriStopSpeech(__unsafe_unretained id conn);
+void HandleAFSiriAutoEndpoint(void);
 void HandleAFSiriCancelOrReset(__unsafe_unretained id conn);
 void CancelSiriSessionIfActive(void);

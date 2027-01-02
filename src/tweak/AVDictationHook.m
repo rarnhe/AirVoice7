@@ -189,7 +189,98 @@ BOOL AVHandleControl(id conn, unsigned tag) {
     return YES;
 }
 
-#pragma mark - Siri (AFConnection + SAUIAddViews) Continuous Multi-Turn State Machine
+#pragma mark - Siri (AFConnection + SAUIAddViews + Translucent Overlay) Continuous Multi-Turn State Machine
+
+#if TARGET_OS_IPHONE
+static UIView *gSiriOverlay = nil;
+static UILabel *gSiriOverlayLabel = nil;
+
+static void ClearSiriOverlay(void) {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ ClearSiriOverlay(); });
+        return;
+    }
+    if (gSiriOverlay) {
+        [gSiriOverlay removeFromSuperview];
+        gSiriOverlay = nil;
+        gSiriOverlayLabel = nil;
+    }
+}
+
+static UIWindow *FindSiriKeyWindow(void) {
+    UIApplication *app = [UIApplication sharedApplication];
+    UIWindow *win = app.keyWindow;
+    if (!win || win.hidden) {
+        for (UIWindow *w in app.windows) {
+            if (!w.hidden && w.bounds.size.height > 200.0) {
+                win = w;
+                break;
+            }
+        }
+    }
+    return win;
+}
+
+static void ShowSiriOverlay(NSString *rawText, NSString *replyText) {
+    if (!rawText.length && !replyText.length) return;
+    UIWindow *win = FindSiriKeyWindow();
+    if (!win) return;
+
+    CGRect wb = win.bounds;
+    CGFloat pad = 16.0;
+    CGFloat topY = 34.0;
+    CGFloat maxH = wb.size.height - topY - 148.0;
+    if (maxH < 80.0) maxH = 80.0;
+
+    if (!gSiriOverlay) {
+        UIView *box = [[UIView alloc] initWithFrame:CGRectMake(pad, topY, wb.size.width - pad * 2.0, maxH)];
+        box.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.78];
+        id layer = [box valueForKey:@"layer"];
+        [layer setValue:@(14.0) forKey:@"cornerRadius"];
+        [layer setValue:@YES forKey:@"masksToBounds"];
+        box.userInteractionEnabled = NO;
+        box.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+
+        UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(14.0, 12.0, box.bounds.size.width - 28.0, box.bounds.size.height - 24.0)];
+        lbl.backgroundColor = [UIColor clearColor];
+        lbl.textColor = [UIColor whiteColor];
+        lbl.font = [UIFont systemFontOfSize:16.0];
+        lbl.numberOfLines = 0;
+        lbl.lineBreakMode = NSLineBreakByWordWrapping;
+        lbl.userInteractionEnabled = NO;
+        lbl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [box addSubview:lbl];
+
+        gSiriOverlay = box;
+        gSiriOverlayLabel = lbl;
+    }
+    if (gSiriOverlay.superview != win) {
+        [gSiriOverlay removeFromSuperview];
+        [win addSubview:gSiriOverlay];
+    }
+    [win bringSubviewToFront:gSiriOverlay];
+
+    NSString *combined = [NSString stringWithFormat:@"%@%@%@%@%@",
+        rawText.length ? @"你：" : @"", rawText ?: @"",
+        (rawText.length && replyText.length) ? @"\n\n" : @"",
+        replyText.length ? @"DeepSeek：" : @"", replyText ?: @""];
+    gSiriOverlayLabel.text = combined;
+
+    CGSize fit = [gSiriOverlayLabel sizeThatFits:CGSizeMake(wb.size.width - pad * 2.0 - 28.0, maxH - 24.0)];
+    CGFloat boxH = MIN(maxH, MAX(54.0, fit.height + 24.0));
+    gSiriOverlay.frame = CGRectMake(pad, topY, wb.size.width - pad * 2.0, boxH);
+    gSiriOverlayLabel.frame = CGRectMake(14.0, 12.0, gSiriOverlay.bounds.size.width - 28.0, boxH - 24.0);
+}
+#else
+static inline void ClearSiriOverlay(void) {}
+static inline void ShowSiriOverlay(NSString *rawText, NSString *replyText) { (void)rawText; (void)replyText; }
+#endif
+
+static void SetAceId(__unsafe_unretained id obj) {
+    if ([obj respondsToSelector:@selector(setAceId:)]) {
+        [obj setAceId:[[NSUUID UUID] UUIDString]];
+    }
+}
 
 static void NotifySiriDelegate1(__unsafe_unretained id conn, SEL sel) {
     if (!conn) return;
@@ -200,6 +291,7 @@ static void NotifySiriDelegate1(__unsafe_unretained id conn, SEL sel) {
 }
 
 static void PresentSiriConversation(__unsafe_unretained id conn, NSString *rawText, NSString *replyText) {
+    ShowSiriOverlay(rawText, replyText);
     id del = [conn respondsToSelector:@selector(delegate)] ? [conn delegate] : nil;
     if (!del) return;
     @try {
@@ -216,16 +308,19 @@ static void PresentSiriConversation(__unsafe_unretained id conn, NSString *rawTe
                 if (rawText.length > 0 && userViewCls) {
                     id uv = [[userViewCls alloc] init];
                     if ([uv respondsToSelector:@selector(setText:)]) [uv setText:rawText];
+                    SetAceId(uv);
                     [views addObject:uv];
                 }
                 if (replyText.length > 0 && asstViewCls) {
                     id av = [[asstViewCls alloc] init];
                     if ([av respondsToSelector:@selector(setText:)]) [av setText:replyText];
                     if ([av respondsToSelector:@selector(setSpeakableText:)]) [av setSpeakableText:replyText];
+                    SetAceId(av);
                     [views addObject:av];
                 }
                 if (views.count > 0) {
                     id cmd = [[addViewsCls alloc] init];
+                    SetAceId(cmd);
                     if ([cmd respondsToSelector:@selector(setDialogPhase:)]) [cmd setDialogPhase:@"Completion"];
                     if ([cmd respondsToSelector:@selector(setViews:)]) [cmd setViews:views];
                     [del assistantConnection:conn receivedCommand:cmd];
@@ -243,6 +338,7 @@ static void PresentSiriConversation(__unsafe_unretained id conn, NSString *rawTe
 void HandleAFSiriCancelOrReset(__unsafe_unretained id conn) {
     BOOL wasRecordingOrStarting = (gSiriState == AirVoiceTweakStateRecording || gSiriStarting);
     BOOL wasProcessing = (gSiriState == AirVoiceTweakStateProcessing);
+    ClearSiriOverlay();
     if (!gSiriActive && !gSiriStarting && gSiriState == AirVoiceTweakStateIdle) return;
 
     gSiriActive = NO;
@@ -257,17 +353,29 @@ void HandleAFSiriCancelOrReset(__unsafe_unretained id conn) {
     if (targetConn) NotifySiriDelegate1(targetConn, @selector(assistantConnectionSpeechRecordingDidCancel:));
     if (wasProcessing) {
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-            SendLoopbackPostEx("/cancel", 600, NO, nil, nil);
+            SendLoopbackPostEx("/cancel", 600, YES, nil, nil);
         });
     }
     dispatch_async(AirVoiceNetQueue(), ^{
-        SendLoopbackPostEx("/siri/reset", 2000, NO, nil, nil);
+        SendLoopbackPostEx("/siri/reset", 2000, YES, nil, nil);
     });
 }
 
 void CancelSiriSessionIfActive(void) {
     if (IsSiriSessionActive()) {
         HandleAFSiriCancelOrReset(gActiveSiriConn);
+    } else {
+        ClearSiriOverlay();
+    }
+}
+
+void HandleAFSiriAutoEndpoint(void) {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ HandleAFSiriAutoEndpoint(); });
+        return;
+    }
+    if (gSiriActive && (gSiriState == AirVoiceTweakStateRecording || gSiriStarting) && gActiveSiriConn) {
+        HandleAFSiriStopSpeech(gActiveSiriConn);
     }
 }
 
@@ -286,11 +394,11 @@ void HandleAFSiriStartSpeech(__unsafe_unretained id conn) {
     if (myEpoch != gSiriEpoch || !gSiriActive || gActiveSiriConn != strongConn) return;
 
     dispatch_async(AirVoiceNetQueue(), ^{
-        BOOL ok = SendLoopbackPostEx("/start", 3000, YES, nil, nil);
+        BOOL ok = SendLoopbackPostEx("/siri/start", 3000, YES, nil, nil);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (myEpoch != gSiriEpoch || !gSiriActive || gActiveSiriConn != strongConn) return;
             if (!ok) {
-                NSLog(@"[AVT] siri /start failed");
+                NSLog(@"[AVT] siri /siri/start failed");
                 gSiriActive = NO;
                 gSiriStarting = NO;
                 gSiriStopPending = NO;
@@ -328,13 +436,13 @@ void HandleAFSiriStopSpeech(__unsafe_unretained id conn) {
     dispatch_async(AirVoiceNetQueue(), ^{
         NSString *replyText = nil;
         NSString *rawText = nil;
-        BOOL ok = SendLoopbackPostEx("/siri/stop", 35000, NO, &replyText, &rawText);
+        BOOL ok = SendLoopbackPostEx("/siri/stop", 35000, YES, &replyText, &rawText);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (myEpoch != gSiriEpoch || !gSiriActive || !IsAirVoiceEnabled()) return;
             gSiriState = AirVoiceTweakStateIdle;
             PresentSiriConversation(strongConn, rawText, replyText);
             if (ok && gSiriActive && IsAirVoiceEnabled()) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                     if (myEpoch != gSiriEpoch || !gSiriActive || gSiriStarting || gSiriState != AirVoiceTweakStateIdle || !IsAirVoiceEnabled()) return;
                     HandleAFSiriStartSpeech(strongConn);
                 });

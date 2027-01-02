@@ -12,7 +12,7 @@ static BOOL waiting;
 BOOL SendLoopbackPostEx(const char *path, int ms, BOOL fallback, NSString **out, NSString **outRaw) {
     (void)ms;
     (void)fallback;
-    if (!strcmp(path, "/start")) ++starts;
+    if (!strcmp(path, "/start") || !strcmp(path, "/siri/start")) ++starts;
     else if (!strcmp(path, "/stop")) {
         ++stops;
         if (out) *out = @"你好";

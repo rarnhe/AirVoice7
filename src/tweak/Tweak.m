@@ -12,13 +12,18 @@
 #include <unistd.h>
 #import "AVHooks.h"
 #define AIRVOICE_LOCKSTATE_NOTIFY "com.apple.springboard.lockstate"
+#ifndef APP_NOTIFY_SIRI_ENDPOINT
+#define APP_NOTIFY_SIRI_ENDPOINT "com.local.airvoice7.siri.endpoint"
+#endif
 
 static int gToggleToken = NOTIFY_TOKEN_INVALID;
 static int gStateSyncToken = NOTIFY_TOKEN_INVALID;
 static int gTweakActiveToken = NOTIFY_TOKEN_INVALID;
 static int gStateWatchToken = NOTIFY_TOKEN_INVALID;
 static int gLockWatchToken = NOTIFY_TOKEN_INVALID;
+static int gSiriEndpointToken = NOTIFY_TOKEN_INVALID;
 static BOOL gIsSpringBoard = NO;
+static BOOL gIsSiriProcess = NO;
 
 static BOOL gCanStop, gCanCancel;
 static int gLevelToken = NOTIFY_TOKEN_INVALID;
@@ -108,7 +113,7 @@ static void hook_SBIconController_iconTapped(__unsafe_unretained id self, SEL _c
 #pragma mark - Unified Table-Driven Safe Hook Installation (Strict Exact-Arity)
 
 typedef struct {
-    const char *selName;
+    char selName[56];
     IMP hook;
     IMP *orig;
     uint8_t tag;
@@ -431,7 +436,7 @@ static void InstallAssistantServicesHooks(void) {
     }
     ApplyHooks(NSClassFromString(@"AFPreferences"), kAFPrefHooks, sizeof(kAFPrefHooks) / sizeof(*kAFPrefHooks));
     ApplyHooks(cls, kAFConnHooks, sizeof(kAFConnHooks) / sizeof(*kAFConnHooks));
-    if (gIsSpringBoard) {
+    if (gIsSiriProcess) {
         ApplyHooks(siriCls, kAFSiriConnHooks, sizeof(kAFSiriConnHooks) / sizeof(*kAFSiriConnHooks));
         Class siriSessionCls = NSClassFromString(@"AFUISiriSession");
         if (siriSessionCls) {
@@ -487,6 +492,9 @@ static void AirVoiceTweakInit(void) {
     @autoreleasepool {
         NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier] ?: @"";
         gIsSpringBoard = [bundleId isEqualToString:@"com.apple.springboard"];
+        gIsSiriProcess = gIsSpringBoard ||
+            [bundleId isEqualToString:@"com.apple.SiriViewService"] ||
+            [[bundleId lowercaseString] hasPrefix:@"com.apple.siri"];
 
         notify_register_check(APP_NOTIFY_LEVEL, &gLevelToken);
         notify_register_check(APP_NOTIFY_TOGGLE, &gToggleToken);
@@ -500,40 +508,10 @@ static void AirVoiceTweakInit(void) {
             uint64_t initial = ReadDiskState() ? 1 : 0;
             SyncNotifyStates(initial);
 
-            notify_register_dispatch(APP_NOTIFY_STATE, &gStateWatchToken, dispatch_get_main_queue(), ^(int token) {
-                (void)token;
-                RefreshSpringBoardIcon();
-                if (!IsAirVoiceEnabled()) CancelSiriSessionIfActive();
-            });
-            notify_register_dispatch(AIRVOICE_LOCKSTATE_NOTIFY, &gLockWatchToken, dispatch_get_main_queue(), ^(int token) {
-                uint64_t locked = 0;
-                if (notify_get_state(token, &locked) == NOTIFY_STATUS_OK && locked != 0) {
-                    if (IsSiriSessionActive()) {
-                        CancelSiriSessionIfActive();
-                    } else {
-                        dispatch_async(AirVoiceNetQueue(), ^{
-                            SendLoopbackPost("/cancel", 600, NO, nil);
-                        });
-                    }
-                }
-            });
-
             ApplyHooks(NSClassFromString(@"SBApplicationIcon"), kAppIconHooks, sizeof(kAppIconHooks) / sizeof(kAppIconHooks[0]));
             ApplyHooks(NSClassFromString(@"SBIconController"), kIconCtrlHooks, 1);
             ApplyHooks(NSClassFromString(@"SBAssistantController"), kSBAssistantHooks, sizeof(kSBAssistantHooks) / sizeof(kSBAssistantHooks[0]));
-            Class siriSessionCls = NSClassFromString(@"AFUISiriSession");
-            if (siriSessionCls) {
-                ApplyHooks(siriSessionCls, kAFUISiriSessionHooks, sizeof(kAFUISiriSessionHooks) / sizeof(kAFUISiriSessionHooks[0]));
-            }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                InstallAssistantServicesHooks();
-                RefreshSpringBoardIcon();
-            });
         } else if (![bundleId isEqualToString:@APP_BUNDLE_ID]) {
-            notify_register_dispatch(APP_NOTIFY_STATE, &gStateWatchToken, dispatch_get_main_queue(), ^(int token) {
-                (void)token;
-                if (!IsAirVoiceEnabled()) CancelBackgroundRecordingOnly();
-            });
             CFNotificationCenterAddObserver(
                 CFNotificationCenterGetLocalCenter(), NULL, OnAppResignActiveCF,
                 (__bridge CFStringRef)UIApplicationWillResignActiveNotification, NULL,
@@ -541,8 +519,43 @@ static void AirVoiceTweakInit(void) {
         }
 
         if (![bundleId isEqualToString:@APP_BUNDLE_ID]) {
+            notify_register_dispatch(APP_NOTIFY_STATE, &gStateWatchToken, dispatch_get_main_queue(), ^(int token) {
+                (void)token;
+                if (gIsSpringBoard) RefreshSpringBoardIcon();
+                if (!IsAirVoiceEnabled()) {
+                    if (!gIsSpringBoard) CancelBackgroundRecordingOnly();
+                    if (gIsSiriProcess) CancelSiriSessionIfActive();
+                }
+            });
             ApplyHooks(NSClassFromString(@"UIDictationController"), kDictHooks, sizeof(kDictHooks) / sizeof(kDictHooks[0]));
             ApplyHooks(NSClassFromString(@"UIKeyboardImpl"), kKbdHooks, sizeof(kKbdHooks) / sizeof(kKbdHooks[0]));
+        }
+
+        if (gIsSiriProcess) {
+            notify_register_dispatch(APP_NOTIFY_SIRI_ENDPOINT, &gSiriEndpointToken, dispatch_get_main_queue(), ^(int token) {
+                (void)token;
+                HandleAFSiriAutoEndpoint();
+            });
+            notify_register_dispatch(AIRVOICE_LOCKSTATE_NOTIFY, &gLockWatchToken, dispatch_get_main_queue(), ^(int token) {
+                uint64_t locked = 0;
+                if (notify_get_state(token, &locked) == NOTIFY_STATUS_OK && locked != 0) {
+                    if (IsSiriSessionActive()) {
+                        CancelSiriSessionIfActive();
+                    } else if (gIsSpringBoard) {
+                        dispatch_async(AirVoiceNetQueue(), ^{
+                            SendLoopbackPost("/cancel", 600, NO, nil);
+                        });
+                    }
+                }
+            });
+            Class siriSessionCls = NSClassFromString(@"AFUISiriSession");
+            if (siriSessionCls) {
+                ApplyHooks(siriSessionCls, kAFUISiriSessionHooks, sizeof(kAFUISiriSessionHooks) / sizeof(kAFUISiriSessionHooks[0]));
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                InstallAssistantServicesHooks();
+                if (gIsSpringBoard) RefreshSpringBoardIcon();
+            });
         }
     }
 }
