@@ -32,6 +32,16 @@ async function main(): Promise<void> {
   assert.equal(manifest.name, 'AirVoice7');
   assert.equal(manifest.defaultPort, 8080);
   assert.equal(manifest.proxyPort, 8080);
+  const listener = readFileSync('src/daemon/AVControlServer.m', 'utf8');
+  assert(listener.includes('AVBindLoopback(server, APP_DEFAULT_PORT)'));
+  assert.doesNotMatch(listener, /INADDR_ANY|OnLAN/);
+  const icon = readFileSync('src/tweak/AVIconToggle.m', 'utf8');
+  assert(icon.includes('IsAirVoiceEnabled() ? [NSString stringWithFormat:@"%d", APP_DEFAULT_PORT] : nil'));
+  assert(icon.includes('setBadge:') && icon.includes('noteBadgeDidChange'));
+  const hooks = readFileSync('src/tweak/Tweak.m', 'utf8');
+  assert(hooks.includes('"badgeNumberOrString", (IMP)AirVoiceBadge'));
+  assert(hooks.includes('if (IsTargetIcon(icon)) return AirVoicePortBadge();'));
+  assert(readFileSync('src/main.m', 'utf8').includes('applicationIconBadgeNumber = nextState ? APP_DEFAULT_PORT : 0'));
   assert.equal(manifest.daemonLabel, 'com.airvoice7.daemon');
   for (const obsolete of ['assets', 'src/app', 'src/Resources']) assert(!existsSync(obsolete), obsolete);
   const top = readFileSync('src/Makefile', 'utf8');

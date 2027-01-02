@@ -158,7 +158,7 @@ ASR 成功后，插件先通知系统听写控制器结束等待。若仍在运�
 
 升级时先关闭旧版 Air Web 阅读模式，更新 Air Web DEB，再更新 Air Voice DEB，最后重新打开 Safari。旧版 Air Web 会占用 8080。只使用 Air Voice 时无需安装 Air Web。
 
-- airvoice7d 监听 0.0.0.0:8080，旧的 18080 不再监听。键盘和诊断工具走 127.0.0.1，控制请求要求 X-AirVoice-Control: 1 且不得带 Origin。该标记不能认证本机进程。原有 Plist 备用通道保留。
+- airvoice7d 仅监听 127.0.0.1:8080，旧的 18080 不再监听。键盘和诊断工具走 127.0.0.1，控制请求要求 X-AirVoice-Control: 1 且不得带 Origin。该标记不能认证本机进程。原有 Plist 备用通道保留。
 - 本机示例 <http://127.0.0.1:8080/https/example.com/>。Air Web 处理 Safari 导航，Air Voice 负责 DNS、TLS、重定向、gzip 和只读页面生成。不会把上游脚本或登录信息转发给浏览器。最多四个并发阅读任务，HTML 输入上限 1 MiB，单次下载正文和解压上限各 2 MiB。公网 IPv4 地址过滤仅作用于阅读和聊天，不影响自建内网语音服务。
-- 同一私有 Wi-Fi 子网的设备可访问 http://设备IPv4:8080/https/example.com/。只接受 en0 所在私网的同子网客户端。仅开放首页和 AWLANAllowed 列出的六个域名，逐跳复核，链接使用相对网关路径。拒绝录音、健康检查和聊天接口。局域网段为明文 HTTP，无用户认证，只适用于可信网络。服务随 airvoice7d 运行，关闭听写或 Safari 改写不会关闭端口。
+- 开启 Air Voice 时，主屏幕图标右上角显示系统数字角标 8080，关闭后角标消失。角标表示听写开关状态。关闭听写后仍保留本机阅读服务，局域网设备无法直接访问。
 - 可选聊天使用 Air Web 安装的页面和 /var/mobile/Library/AirWeb7/config.json，密钥与语音配置分开。只允许本机访问。

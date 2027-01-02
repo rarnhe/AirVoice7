@@ -61,3 +61,11 @@ macOS 的 tests/result.m 新增连续三轮启动和完成。测试运行插件�
 macOS 新增 socketpair 测试。模拟设备本机与局域网来源，检查带专用头的本机命令、局域网伪造控制请求、拒绝未允许目标、相对链接、脚本过滤和跨域重定向限制。结果见本提交 Actions。
 
 未连接真机。待验证 Wi-Fi en0 地址与掩码、真实握手、同子网访问、两端同时听写和阅读、连续听写及关闭阅读开关后的直连。
+
+## 2027-01-02 回环监听与原生端口角标
+
+本轮取代前述局域网阅读方案。Linux、Node 24.24.0 下 check:manifest、typecheck、npm test、git diff --check 均通过。cc -Wall -Werror 编译并运行 tests/address.c 通过，使用生产绑定函数和临时端口，通过 getsockname 确认仅绑定 127.0.0.1。清单与调用点检查覆盖 8080。
+
+角标静态检查覆盖 Air Voice 图标限定、原生 getter、模型更新、刷新通知和 IPA 直接启动路径。macOS 网关测试检查非本机 Host 和外部 Origin 拒绝、阅读与重定向。跨平台及安装包结果见本次提交的 Actions。
+
+未连接 iPad。真机验收步骤为开启后确认右上角显示 8080，重启 SpringBoard 后状态保持，关闭后角标消失，再次开启恢复。检查其他图标角标不变，关闭听写后本机阅读仍可用。

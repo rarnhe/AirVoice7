@@ -20,9 +20,8 @@ static NSData *Decoded(AirVoiceTlsResponse *r) {
     return data;
 }
 
-NSData *AWLoad(NSURL *url, BOOL local, NSString **mime) {
+NSData *AWLoad(NSURL *url, NSString **mime) {
     for (int hop = 0; hop <= 4 && AWRoute(url); hop++) {
-        if (!local && !AWLANAllowed(url)) return nil;
         AirVoiceTlsRequest *req = [AirVoiceTlsRequest new];
         req.publicReader = YES;
         req.url = url.absoluteString;

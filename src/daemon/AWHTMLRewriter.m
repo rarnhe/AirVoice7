@@ -16,7 +16,7 @@ static NSString *Link(xmlNodePtr node, const char *attribute, NSURL *base) {
     xmlFree(raw);
     if (!value.length || value.length > 4096) return nil;
     NSURL *target = [NSURL URLWithString:value relativeToURL:base].absoluteURL;
-    if (![target.host.lowercaseString isEqual:base.host.lowercaseString] && !AWLANAllowed(target)) return nil;
+    if (![target.host.lowercaseString isEqual:base.host.lowercaseString] && !AWLinkedSite(target)) return nil;
     NSString *route = AWRoute(target);
     return route ? Escape([route substringFromIndex:AW_ORIGIN.length]) : nil;
 }

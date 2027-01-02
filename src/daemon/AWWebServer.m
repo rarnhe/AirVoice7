@@ -36,7 +36,7 @@ static void Reply(int fd, int status, NSString *type, NSData *data, BOOL chat) {
     SendAll(fd,data);
 }
 
-void AWHandleClient(int fd, BOOL local, NSString *host, NSString *session, NSString **command) {
+void AWHandleClient(int fd, NSString *host, NSString *session, NSString **command) {
     NSMutableData *raw = [NSMutableData data];
     char buf[4096];
     NSRange end;
@@ -65,16 +65,12 @@ void AWHandleClient(int fd, BOOL local, NSString *host, NSString *session, NSStr
     }
     NSString *plain = @"text/plain; charset=utf-8";
     NSString *html = @"text/html; charset=utf-8";
-    BOOL control = local && !headers[@"origin"] && [headers[@"x-airvoice-control"] isEqual:@"1"];
+    BOOL control = !headers[@"origin"] && [headers[@"x-airvoice-control"] isEqual:@"1"];
     // USB forwarding may use a different host-side loopback port.
     BOOL forwarded = control && [headers[@"host"] hasPrefix:@"127.0.0.1:"];
     if ((!forwarded && ![headers[@"host"] isEqual:host]) || headers[@"transfer-encoding"] ||
         (headers[@"origin"] && ![headers[@"origin"] isEqual:AW_ORIGIN])) {
         Reply(fd,403,plain,UTF8(@"Forbidden"),NO);
-        return;
-    }
-    if (!local && (![parts[0] isEqual:@"GET"] || !([path isEqual:@"/"] || [path hasPrefix:@"/https/"]))) {
-        Reply(fd,403,plain,UTF8(@"Private endpoint"),NO);
         return;
     }
     if (control && (!headers[@"content-length"] || [headers[@"content-length"] isEqual:@"0"])) {
@@ -111,7 +107,7 @@ void AWHandleClient(int fd, BOOL local, NSString *host, NSString *session, NSStr
         Reply(fd,200,html,UTF8([page stringByReplacingOccurrencesOfString:@"__SESSION__" withString:session]),YES);
     } else {
         NSURL *url = AWTarget(path);
-        if (!url || (!local && !AWLANAllowed(url))) { Reply(fd,403,plain,UTF8(@"Site not enabled"),NO); return; }
+        if (!url) { Reply(fd,403,plain,UTF8(@"Site not enabled"),NO); return; }
         NSString *mime = nil;
         static dispatch_semaphore_t slots;
         static dispatch_once_t once;
@@ -121,7 +117,7 @@ void AWHandleClient(int fd, BOOL local, NSString *host, NSString *session, NSStr
             return;
         }
         NSData *data;
-        @try { data = AWLoad(url,local,&mime); }
+        @try { data = AWLoad(url,&mime); }
         @finally { dispatch_semaphore_signal(slots); }
         Reply(fd,200,mime,data,NO);
     }

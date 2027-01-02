@@ -72,36 +72,14 @@ static void WriteHttpJsonAndClose(int fd, int status, NSString *jsonBody) {
 }
 
 #import "AWGateway.h"
-#include <ifaddrs.h>
-
-// Accept only peers on the same private Wi-Fi subnet, never cellular or VPN.
-static BOOL OnLAN(uint32_t peer, uint32_t local) {
-    uint32_t ip = ntohl(local);
-    if ((ip >> 24) != 10 && (ip >> 20) != 0xac1 && (ip >> 16) != 0xc0a8) return NO;
-    struct ifaddrs *interfaces = NULL;
-    if (getifaddrs(&interfaces)) return NO;
-    BOOL match = NO;
-    for (struct ifaddrs *i = interfaces; i; i = i->ifa_next) {
-        if (!i->ifa_addr || !i->ifa_netmask || i->ifa_addr->sa_family != AF_INET ||
-            strcmp(i->ifa_name,"en0") || ((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr != local) continue;
-        uint32_t mask = ((struct sockaddr_in *)i->ifa_netmask)->sin_addr.s_addr;
-        match = mask && !((peer ^ local) & mask);
-        break;
-    }
-    freeifaddrs(interfaces);
-    return match;
-}
+#include "AVListener.h"
 
 BOOL StartControl(AVDictationSession *session, dispatch_queue_t control) {
     int server = socket(AF_INET, SOCK_STREAM, 0);
     if (server < 0) return NO;
     int yes = 1;
     setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
-    struct sockaddr_in addr = {0};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(APP_DEFAULT_PORT);
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(server, (struct sockaddr *)&addr, sizeof(addr)) || listen(server, 8) ||
+    if (AVBindLoopback(server, APP_DEFAULT_PORT) || listen(server, 8) ||
         fcntl(server, F_SETFL, O_NONBLOCK) < 0) {
         close(server);
         return NO;
@@ -111,21 +89,11 @@ BOOL StartControl(AVDictationSession *session, dispatch_queue_t control) {
     listener = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, server, 0, io);
     if (!listener) { close(server); return NO; }
     NSString *secret = [NSUUID UUID].UUIDString;
-    dispatch_semaphore_t loopSlots = dispatch_semaphore_create(12);
-    dispatch_semaphore_t lanSlots = dispatch_semaphore_create(4);
+    NSString *host = [NSString stringWithFormat:@"127.0.0.1:%d", APP_DEFAULT_PORT];
+    dispatch_semaphore_t slots = dispatch_semaphore_create(12);
     dispatch_source_set_event_handler(listener, ^{
-        struct sockaddr_in peer = {0}, bound = {0};
-        socklen_t len = sizeof(peer);
-        int fd = accept(server,(struct sockaddr *)&peer,&len);
+        int fd = accept(server, NULL, NULL);
         if (fd < 0) return;
-        if (getsockname(fd,(struct sockaddr *)&bound,&len)) { close(fd); return; }
-        BOOL local = peer.sin_addr.s_addr == htonl(INADDR_LOOPBACK) &&
-                     bound.sin_addr.s_addr == htonl(INADDR_LOOPBACK);
-        if (!local && !OnLAN(peer.sin_addr.s_addr,bound.sin_addr.s_addr)) { close(fd); return; }
-        char ip[INET_ADDRSTRLEN];
-        if (!inet_ntop(AF_INET,&bound.sin_addr,ip,sizeof(ip))) { close(fd); return; }
-        NSString *host = [NSString stringWithFormat:@"%s:%d",ip,APP_DEFAULT_PORT];
-        dispatch_semaphore_t slots = local ? loopSlots : lanSlots;
         if (dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW)) { close(fd); return; }
         dispatch_async(io, ^{
             fcntl(fd, F_SETFL, 0);
@@ -133,7 +101,7 @@ BOOL StartControl(AVDictationSession *session, dispatch_queue_t control) {
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
             setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
             NSString *command = nil;
-            @try { AWHandleClient(fd,local,host,secret,&command); }
+            @try { AWHandleClient(fd,host,secret,&command); }
             @catch (NSException *e) { command = nil; }
             if (!command) {
                 close(fd);

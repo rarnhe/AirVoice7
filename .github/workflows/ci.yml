@@ -36,7 +36,7 @@ jobs:
       - name: Verify public address exclusions
         if: runner.os != 'Windows'
         run: cc -Wall -Werror -Isrc/shared tests/address.c -o /tmp/address && /tmp/address
-      - name: Test LAN isolation, redirects and reader
+      - name: Test local Host and Origin checks, redirects and reader
         if: runner.os == 'macOS'
         run: |
           clang -fobjc-arc -fblocks -framework Foundation -Isrc/daemon -Isrc/tls -Isrc/shared \

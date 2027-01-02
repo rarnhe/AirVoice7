@@ -29,14 +29,13 @@ static int calls;
 }
 @end
 
-static BOOL local = YES;
 static NSString *Exchange(NSString *request) {
     int pair[2];
     assert(socketpair(AF_UNIX,SOCK_STREAM,0,pair)==0);
     SendAll(pair[0],UTF8(request));
     shutdown(pair[0],SHUT_WR);
     NSString *command = nil;
-    AWHandleClient(pair[1],local,local ? @"127.0.0.1:8080" : @"192.168.1.2:8080",@"test-token",&command);
+    AWHandleClient(pair[1],@"127.0.0.1:8080",@"test-token",&command);
     if (command) SendAll(pair[1],UTF8(command));
     close(pair[1]);
     NSMutableData *out = [NSMutableData data];
@@ -61,15 +60,13 @@ int main(void) {
         assert([Exchange([@"GET /https/127.0.0.1/" stringByAppendingString:host]) hasPrefix:@"HTTP/1.1 403"]);
         assert([Exchange(@"POST /start HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nX-AirVoice-Control: 1\r\n\r\n") isEqual:@"start"]);
         assert([Exchange([@"POST /start" stringByAppendingString:host]) hasPrefix:@"HTTP/1.1 405"]);
-        local = NO;
         NSString *lan = @" HTTP/1.1\r\nHost: 192.168.1.2:8080\r\nX-AirVoice-Control: 1\r\n\r\n";
         for (NSString *line in @[@"POST /start",@"POST /stop",@"POST /cancel",@"GET /health",@"GET /chat",@"POST /api/chat"])
             assert([Exchange([line stringByAppendingString:lan]) hasPrefix:@"HTTP/1.1 403"]);
-        assert([Exchange(@"POST /start HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nX-AirVoice-Control: 1\r\n\r\n") hasPrefix:@"HTTP/1.1 403"]);
-        assert([Exchange([@"GET /https/example.com.evil.com/" stringByAppendingString:lan]) hasPrefix:@"HTTP/1.1 403"]);
+        assert([Exchange(@"POST /start HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: https://example.com\r\nX-AirVoice-Control: 1\r\n\r\n") hasPrefix:@"HTTP/1.1 403"]);
+        assert([Exchange([@"GET /https/example.com/" stringByAppendingString:lan]) hasPrefix:@"HTTP/1.1 403"]);
         assert(!calls);
-        NSString *page = Exchange([@"GET /https/example.com/start" stringByAppendingString:lan]);
-        local = YES;
+        NSString *page = Exchange([@"GET /https/example.com/start" stringByAppendingString:host]);
         assert(![page containsString:@"127.0.0.1"]);
         assert([page hasPrefix:@"HTTP/1.1 200"] && calls==2);
         for (NSString *s in @[@"<h1>Hello</h1>",@"&lt;script&gt;",@"/https/example.com/folder/next?q=1",@"/https/example.com/pic.png"])

@@ -4,7 +4,7 @@
 NSString *AWRoute(NSURL *url);
 NSURL *AWTarget(NSString *path);
 NSString *AWReader(NSData *data, NSURL *base);
-BOOL AWLANAllowed(NSURL *url);
-NSData *AWLoad(NSURL *url, BOOL local, NSString **mime);
+BOOL AWLinkedSite(NSURL *url);
+NSData *AWLoad(NSURL *url, NSString **mime);
 NSData *AWChat(NSData *input);
-void AWHandleClient(int fd, BOOL local, NSString *host, NSString *session, NSString **command);
+void AWHandleClient(int fd, NSString *host, NSString *session, NSString **command);

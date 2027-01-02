@@ -22,6 +22,12 @@ static int gLockWatchToken = NOTIFY_TOKEN_INVALID;
 static BOOL gCanStop, gCanCancel;
 static int gLevelToken = NOTIFY_TOKEN_INVALID;
 
+static id (*originalBadge)(id, SEL);
+static id AirVoiceBadge(id icon, SEL selector) {
+    if (IsTargetIcon(icon)) return AirVoicePortBadge();
+    return originalBadge ? originalBadge(icon, selector) : nil;
+}
+
 // SpringBoard original IMPs
 static UIImage *(*orig_SBApplicationIcon_generateIconImage)(id, SEL, int) = NULL;
 static void (*orig_SBIconController_iconTapped)(id, SEL, id) = NULL;
@@ -245,6 +251,8 @@ static void ApplyHooks(Class cls, const AirVoiceHookSpec *specs, size_t count) {
         if (method && method_getImplementation(method) == spec->hook) continue;
         if (FindDynSlot(sel, spec->tag, spec->tag)) continue;
         BOOL valid = method && types;
+        if (valid && spec->hook == (IMP)AirVoiceBadge)
+            valid = types[0] == '@' && method_getNumberOfArguments(method) == 2;
         if (valid && spec->tag >= 6 && spec->tag <= 10) {
             valid = types[0] == 'v';
             for (unsigned k = 2; k < method_getNumberOfArguments(method); ++k) {
@@ -336,6 +344,7 @@ static const AirVoiceHookSpec kKbdHooks[] = {
 };
 
 static const AirVoiceHookSpec kAppIconHooks[] = {
+    { "badgeNumberOrString", (IMP)AirVoiceBadge, (IMP *)&originalBadge, 0 },
     { "launchFromLocation:", (IMP)hook_SBLaunch1, NULL, 11 },
     { "launchFromLocation:context:", (IMP)hook_SBLaunch2, NULL, 11 },
     { "generateIconImage:", (IMP)hook_SBApplicationIcon_generateIconImage, (IMP *)&orig_SBApplicationIcon_generateIconImage, 0 }
@@ -381,6 +390,7 @@ static void AirVoiceTweakInit(void) {
 
             ApplyHooks(NSClassFromString(@"SBApplicationIcon"), kAppIconHooks, sizeof(kAppIconHooks) / sizeof(kAppIconHooks[0]));
             ApplyHooks(NSClassFromString(@"SBIconController"), kIconCtrlHooks, 1);
+            dispatch_async(dispatch_get_main_queue(), ^{ RefreshSpringBoardIcon(); });
         } else if (![bundleId isEqualToString:@APP_BUNDLE_ID]) {
             notify_register_dispatch(APP_NOTIFY_STATE, &gStateWatchToken, dispatch_get_main_queue(), ^(int token) {
                 (void)token;

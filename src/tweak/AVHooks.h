@@ -29,6 +29,7 @@
 dispatch_queue_t AirVoiceNetQueue(void);
 void SyncNotifyStates(uint64_t val);
 BOOL IsAirVoiceEnabled(void);
+NSString *AirVoicePortBadge(void);
 BOOL ReadDiskState(void);
 BOOL IsTargetIcon(__unsafe_unretained id icon);
 void RefreshSpringBoardIcon(void);

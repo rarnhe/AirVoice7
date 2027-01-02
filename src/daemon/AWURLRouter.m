@@ -38,7 +38,7 @@ NSURL *AWTarget(NSString *path) {
     return tail ? [NSURL URLWithString:[@"https://" stringByAppendingString:tail]] : nil;
 }
 
-BOOL AWLANAllowed(NSURL *url) {
+BOOL AWLinkedSite(NSURL *url) {
     return [@[@"example.com", @"www.iana.org", @"www.rfc-editor.org", @"www.w3.org",
               @"deepseek.com", @"www.deepseek.com"] containsObject:url.host.lowercaseString];
 }
