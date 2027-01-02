@@ -127,7 +127,7 @@ ssh root@<设备局域网IP> "dpkg -i /var/root/com.local.airvoice7_1.0.0_iphone
 3. **Home 键原生 Siri：ASR + DeepSeek 自动续录多轮连续对话**：
    - **长按 Home 键唤起原生 Siri**：确保桌面 `Air Voice` 为 **ON 态**（即使系统设置中关闭了 Siri 也可直接唤起）。长按物理 Home 键呼出 iOS 7 原生 Siri 界面，伴随原版提示音与底部声波球跳动，直接开口提问。
    - **点击声波球获取 DeepSeek 回复**：说完当轮问题后点击底部 Siri 声波球结束录音，Tweak 请求 `POST /siri/stop`，由 `airvoice7d` 完成云端 SenseVoice 转写与 DeepSeek（默认 `https://api.deepseek.com` -> `/chat/completions`，`deepseek-flash`）多轮对话，并通过原生 `SAUIAddViews` 对话气泡在 Siri 界面同时展示你的提问与 AI 回复。
-   - **自动重新进入录音态开启下一轮追问**：当轮回复展示约 **`0.8 秒`** 后，若 Siri 仍处于打开状态，插件会自动再次播放开始提示音、重新点亮声波球并发起新一轮 `POST /start` 录音，无需再次长按 Home 键或手动点击按钮即可连续追问（后台自动维护最近 10 轮有界上下文记忆）。
+   - **自动重新进入录音态开启下一轮追问**：当轮回复展示约 **`0.8 秒`** 后，若 Siri 仍处于打开状态，插件会自动发起新一轮 `POST /start`（由守护进程播放开始提示音，确认就绪后重新点亮声波球进入录音），无需再次长按 Home 键或手动点击按钮即可连续追问（后台自动维护最近 10 轮有界上下文记忆）。
    - **按 Home 键退出或锁屏自动清空上下文**：对话结束时，**按一下 Home 键退出 Siri**（或直接**锁屏**、点击桌面图标切回 OFF 态），插件会立即停止自动续录并发起 `POST /siri/reset`（处理中并发 `POST /cancel`）清空本次对话历史，下次长按 Home 键将开启全新会话。
 
 #### 排查有动画、无声音或无文字

@@ -11,6 +11,7 @@ static int begins, ends, starts, stoppedCues;
 static dispatch_block_t held;
 void AVStopCue(void) { stoppedCues++; }
 void AVPlayCue(BOOL begin, dispatch_queue_t queue, dispatch_block_t completion) {
+    (void)queue;
     assert(!capturing);
     if (begin) {
         begins++;

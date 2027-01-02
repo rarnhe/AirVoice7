@@ -3,7 +3,6 @@
 #import "AVResult.h"
 #import <AudioToolbox/AudioToolbox.h>
 #include <dlfcn.h>
-#include <unistd.h>
 #include "AirVoiceSession.h"
 typedef NS_ENUM(NSInteger, AirVoiceTweakState) {
     AirVoiceTweakStateIdle = 0,
@@ -27,10 +26,11 @@ static __weak id gKeyboard;
 static uint64_t gDictationEpoch = 0;
 
 static BOOL gSiriActive = NO;
+static BOOL gSiriStarting = NO;
+static BOOL gSiriStopPending = NO;
 static AirVoiceTweakState gSiriState = AirVoiceTweakStateIdle;
 static uint64_t gSiriEpoch = 0;
 static id gActiveSiriConn = nil;
-static SystemSoundID gSiriSounds[3] = {0, 0, 0};
 
 __attribute__((noinline))
 BOOL IsRecordingActive(void) {
@@ -44,7 +44,7 @@ BOOL IsSiriRecordingActive(void) {
 
 __attribute__((noinline))
 BOOL IsSiriSessionActive(void) {
-    return gSiriActive || gSiriState != AirVoiceTweakStateIdle;
+    return gSiriActive || gSiriStarting || gSiriState != AirVoiceTweakStateIdle;
 }
 
 #pragma mark - AFDictationConnection Proxy State Machine (Native UIDictationController UI)
@@ -191,23 +191,6 @@ BOOL AVHandleControl(id conn, unsigned tag) {
 
 #pragma mark - Siri (AFConnection + SAUIAddViews) Continuous Multi-Turn State Machine
 
-static void PlaySiriSound(int idx) {
-    static const char * const kCafs[3] = { "jbl_begin.caf", "jbl_confirm.caf", "jbl_cancel.caf" };
-    static const SystemSoundID kFallbacks[3] = { 1110, 1111, 1112 };
-    if (gSiriSounds[idx] == 0) {
-        char path[80];
-        int n = snprintf(path, sizeof(path), "/System/Library/Audio/UISounds/%s", kCafs[idx]);
-        if (n > 0 && n < (int)sizeof(path) && access(path, R_OK) == 0) {
-            CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)n, false);
-            if (url) {
-                AudioServicesCreateSystemSoundID(url, &gSiriSounds[idx]);
-                CFRelease(url);
-            }
-        }
-    }
-    AudioServicesPlaySystemSound(gSiriSounds[idx] != 0 ? gSiriSounds[idx] : kFallbacks[idx]);
-}
-
 static void NotifySiriDelegate1(__unsafe_unretained id conn, SEL sel) {
     if (!conn) return;
     id sdel = [conn respondsToSelector:@selector(speechDelegate)] ? [conn speechDelegate] : nil;
@@ -258,17 +241,19 @@ static void PresentSiriConversation(__unsafe_unretained id conn, NSString *rawTe
 }
 
 void HandleAFSiriCancelOrReset(__unsafe_unretained id conn) {
-    BOOL wasRecording = (gSiriState == AirVoiceTweakStateRecording);
+    BOOL wasRecordingOrStarting = (gSiriState == AirVoiceTweakStateRecording || gSiriStarting);
     BOOL wasProcessing = (gSiriState == AirVoiceTweakStateProcessing);
-    if (!gSiriActive && gSiriState == AirVoiceTweakStateIdle) return;
+    if (!gSiriActive && !gSiriStarting && gSiriState == AirVoiceTweakStateIdle) return;
 
     gSiriActive = NO;
+    gSiriStarting = NO;
+    gSiriStopPending = NO;
     gSiriState = AirVoiceTweakStateIdle;
     gSiriEpoch++;
     id targetConn = conn ?: gActiveSiriConn;
     gActiveSiriConn = nil;
 
-    if (wasRecording) PlaySiriSound(2);
+    if (wasRecordingOrStarting) AudioServicesPlaySystemSound(1112);
     if (targetConn) NotifySiriDelegate1(targetConn, @selector(assistantConnectionSpeechRecordingDidCancel:));
     if (wasProcessing) {
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -288,43 +273,55 @@ void CancelSiriSessionIfActive(void) {
 
 void HandleAFSiriStartSpeech(__unsafe_unretained id conn) {
     if (![NSThread isMainThread] || !conn || !IsAirVoiceEnabled()) return;
-    if (gSiriState != AirVoiceTweakStateIdle) return;
+    if (gSiriStarting || gSiriState != AirVoiceTweakStateIdle) return;
 
     gSiriActive = YES;
-    gSiriState = AirVoiceTweakStateRecording;
+    gSiriStarting = YES;
+    gSiriStopPending = NO;
     uint64_t myEpoch = ++gSiriEpoch;
     gActiveSiriConn = conn;
 
-    PlaySiriSound(0);
     id strongConn = conn;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (myEpoch != gSiriEpoch || !gSiriActive || gSiriState != AirVoiceTweakStateRecording) return;
-        NotifySiriDelegate1(strongConn, @selector(assistantConnectionSpeechRecordingWillBegin:));
-        NotifySiriDelegate1(strongConn, @selector(assistantConnectionSpeechRecordingDidBegin:));
-    });
+    NotifySiriDelegate1(strongConn, @selector(assistantConnectionSpeechRecordingWillBegin:));
+    if (myEpoch != gSiriEpoch || !gSiriActive || gActiveSiriConn != strongConn) return;
+
     dispatch_async(AirVoiceNetQueue(), ^{
         BOOL ok = SendLoopbackPostEx("/start", 3000, YES, nil, nil);
-        if (!ok) {
-            NSLog(@"[AVT] siri /start failed");
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (myEpoch != gSiriEpoch || !gSiriActive) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (myEpoch != gSiriEpoch || !gSiriActive || gActiveSiriConn != strongConn) return;
+            if (!ok) {
+                NSLog(@"[AVT] siri /start failed");
                 gSiriActive = NO;
+                gSiriStarting = NO;
+                gSiriStopPending = NO;
                 gSiriState = AirVoiceTweakStateIdle;
                 gSiriEpoch++;
                 gActiveSiriConn = nil;
-                PlaySiriSound(2);
+                AudioServicesPlaySystemSound(1112);
                 NotifySiriDelegate1(strongConn, @selector(assistantConnectionSpeechRecordingDidCancel:));
-            });
-        }
+                return;
+            }
+            gSiriStarting = NO;
+            gSiriState = AirVoiceTweakStateRecording;
+            NotifySiriDelegate1(strongConn, @selector(assistantConnectionSpeechRecordingDidBegin:));
+            if (gSiriStopPending && gActiveSiriConn == strongConn) {
+                HandleAFSiriStopSpeech(strongConn);
+            }
+        });
     });
 }
 
 void HandleAFSiriStopSpeech(__unsafe_unretained id conn) {
-    if (![NSThread isMainThread] || gSiriState != AirVoiceTweakStateRecording) return;
+    if (![NSThread isMainThread] || !gSiriActive) return;
+    if (gSiriStarting) {
+        gSiriStopPending = YES;
+        return;
+    }
+    if (gSiriState != AirVoiceTweakStateRecording) return;
 
     gSiriState = AirVoiceTweakStateProcessing;
+    gSiriStopPending = NO;
     uint64_t myEpoch = ++gSiriEpoch;
-    PlaySiriSound(1);
     NotifySiriDelegate1(conn, @selector(assistantConnectionSpeechRecordingDidEnd:));
 
     id strongConn = conn;
@@ -338,7 +335,7 @@ void HandleAFSiriStopSpeech(__unsafe_unretained id conn) {
             PresentSiriConversation(strongConn, rawText, replyText);
             if (ok && gSiriActive && IsAirVoiceEnabled()) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    if (myEpoch != gSiriEpoch || !gSiriActive || gSiriState != AirVoiceTweakStateIdle || !IsAirVoiceEnabled()) return;
+                    if (myEpoch != gSiriEpoch || !gSiriActive || gSiriStarting || gSiriState != AirVoiceTweakStateIdle || !IsAirVoiceEnabled()) return;
                     HandleAFSiriStartSpeech(strongConn);
                 });
             }
