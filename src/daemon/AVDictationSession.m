@@ -1,5 +1,6 @@
 #import "AVDictationSession.h"
 #import "AVSpeechRecognizer.h"
+#import "AVSpeechInternal.h"
 #import "AVAudioRecorder.h"
 #import "AVConstants.h"
 #import "AVSound.h"
@@ -16,6 +17,7 @@ static NSDictionary *Failure(NSString *message) {
     BOOL _recording;
     AVSpeechRecognizer *_active;
     AVReply _pending;
+    NSMutableArray *_siriHistory;
 }
 
 - (instancetype)initWithQueue:(dispatch_queue_t)queue {
@@ -23,6 +25,7 @@ static NSDictionary *Failure(NSString *message) {
         _control = queue;
         _network = [NSOperationQueue new];
         _network.maxConcurrentOperationCount = 2;
+        _siriHistory = [NSMutableArray array];
     }
     return self;
 }
@@ -60,6 +63,12 @@ static NSDictionary *Failure(NSString *message) {
         reply(@{@"status":@"cancelled"});
         return;
     }
+    if ([command isEqual:@"siri/reset"]) {
+        [_siriHistory removeAllObjects];
+        [self cancel];
+        reply(@{@"status":@"reset"});
+        return;
+    }
     if (!_enabled) return reply(Failure(@"AirVoice7 is OFF"));
     NSError *error = nil;
     if ([command isEqual:@"start"]) {
@@ -82,7 +91,9 @@ static NSDictionary *Failure(NSString *message) {
         });
         return;
     }
-    if (![command isEqual:@"stop"] || !_recording) return reply(Failure(@"Not recording"));
+    BOOL isSiriStop = [command isEqual:@"siri/stop"];
+    BOOL isStop = [command isEqual:@"stop"] || isSiriStop;
+    if (!isStop || !_recording) return reply(Failure(@"Not recording"));
     _recording = NO;
     NSUInteger duration = 0;
     NSData *wav = [audio stopRecordingWithDurationMs:&duration error:&error];
@@ -93,6 +104,8 @@ static NSDictionary *Failure(NSString *message) {
     _pending = [reply copy];
     if (wav.length <= 44) return [self finish:Failure(error.localizedDescription)];
 
+    NSArray *historySnapshot = isSiriStop ? [_siriHistory copy] : nil;
+
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 32 * NSEC_PER_SEC), _control, ^{
         if (self->_active == job) {
             job.cancelled = YES;
@@ -102,11 +115,24 @@ static NSDictionary *Failure(NSString *message) {
     [_network addOperationWithBlock:^{
         if (job.cancelled) return;
         NSData *data = [NSData dataWithContentsOfFile:@APP_CONFIG_FILE];
-        id cfg = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        id cfg = AVParseConfigJsonData(data);
         NSDictionary *result = [cfg isKindOfClass:NSDictionary.class] ?
-            [job recognize:wav config:cfg] : Failure(@"Invalid config.json");
+            [job recognize:wav config:cfg siri:isSiriStop history:historySnapshot] : Failure(@"Invalid config.json");
         dispatch_async(self->_control, ^{
-            if (self->_active == job) [self finish:result];
+            if (self->_active == job) {
+                if (isSiriStop && [result[@"status"] isEqual:@"ok"]) {
+                    NSString *userText = [result[@"rawText"] isKindOfClass:NSString.class] ? result[@"rawText"] : @"";
+                    NSString *replyText = [result[@"text"] isKindOfClass:NSString.class] ? result[@"text"] : @"";
+                    if (userText.length && replyText.length) {
+                        [self->_siriHistory addObject:@{@"role":@"user", @"content":userText}];
+                        [self->_siriHistory addObject:@{@"role":@"assistant", @"content":replyText}];
+                        while (self->_siriHistory.count > 20) {
+                            [self->_siriHistory removeObjectAtIndex:0];
+                        }
+                    }
+                }
+                [self finish:result];
+            }
         });
     }];
 }

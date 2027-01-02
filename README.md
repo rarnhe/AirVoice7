@@ -1,16 +1,16 @@
 # AirVoice7
 
-面向 iOS 7.x arm64 越狱设备的原生键盘听写和语音助手。桌面图标控制服务，系统键盘负责显示听写动画。音频发送到配置的识别服务，命中唤醒词时识别文本还会发送到模型服务。请勿在敏感输入场景启用。
+面向 iOS 7.x arm64 越狱设备的原生键盘语音听写与 Home 键 Siri 多轮语音助手。桌面 `Air Voice` 双态图标控制服务总开关，并将两条语音通道明确分离：**系统键盘麦克风仅走纯 ASR 语音转文字输入**（不调用大模型、不拦截任何口语词汇）；**长按物理 Home 键唤起系统原生 Siri 则走 ASR + DeepSeek 多轮连续对话**（原生对话气泡展示，回复完成后自动重新进入录音态开启下一轮追问，按 Home 键退出或锁屏时自动清空上下文）。请勿在敏感输入场景启用。
 
 ## 模块与配置
 
 | 路径 | 用途 |
 | --- | --- |
-| src/main.m、src/AppRuntime.h、src/Info.plist | 无界面应用入口、运行时辅助方法和应用配置 |
+| src/main.m、src/AppRuntime.h、src/Info.plist | 无界面应用入口、运行时辅助方法和应用配置（桌面显示名称 `Air Voice`） |
 | Resources | 应用图标和开关状态图标 |
 | src/Makefile | 由清单生成，编译应用并调度 tls、audio、daemon、tweak 四个子项目 |
-| src/tweak | 桌面开关、图标切换、系统听写动画和取消音 |
-| src/daemon | 常驻服务、开始与结束提示音、录音会话、识别、AI 及文本处理 |
+| src/tweak | 桌面双态开关、8080 端口角标、系统键盘纯 ASR 听写接管与 Home 键原生 Siri (`SBAssistantController` / `AFConnection`) 劫持及自动续录 |
+| src/daemon | 常驻服务（`127.0.0.1:8080` 控制面 `/start` `/stop` `/cancel` `/siri/stop` `/siri/reset` `/health`）、提示音、录音会话、语音识别、Siri 10 轮有界上下文 DeepSeek 对话及文本清洗 |
 | src/audio、src/tls | 内存录音与 HTTP 客户端 |
 | src/shared | 生成的常量、通信协议、回环请求及 Plist 备用通道 |
 | vendor/mbedtls | 编译配置。构建脚本下载 mbedTLS 3.6.8 到 .theos-cache，临时解压编译 |
@@ -68,7 +68,7 @@ node .\install-ipa-deb.ts deb
 node .\install-ipa-deb.ts --help
 ```
 
-> **一步到位免手工配密钥**：只要在本地 `dist\config.json` 或仓库根目录 `config.json` 中预先填好非空 `asrApiKey` / `llmApiKey`（这两个路径均已加入 `.gitignore`，绝不会被误提交泄露），运行 `node .\install-ipa-deb.ts`（`both` 或 `deb` 模式）时就会通过同一条 USB SSH 通道自动将配置同步至 iPad 的 `/var/mobile/Library/AirVoice7/config.json` 并修正 `mobile:mobile` 权限（同时自动剥离 Windows 记事本常见的 UTF-8 BOM 头），装完即可直接开口听写！
+> **一步到位免手工配密钥**：只要在本地 `dist\config.json` 或仓库根目录 `config.json` 中预先填好非空 `asrApiKey` / `llmApiKey`（这两个路径均已加入 `.gitignore`，绝不会被误提交泄露），运行 `node .\install-ipa-deb.ts`（`both` 或 `deb` 模式）时就会通过同一条 USB SSH 通道自动将配置同步至 iPad 的 `/var/mobile/Library/AirVoice7/config.json` 并修正 `mobile:mobile` (`0600`) 权限（同时自动剥离 UTF-8 BOM 头与常见尾随逗号），装完即可直接开口听写或长按 Home 键对话！
 
 #### 方式二：局域网 Wi-Fi SSH 安装 `.deb`
 
@@ -80,25 +80,26 @@ scp dist/com.local.airvoice7_1.0.0_iphoneos-arm.deb root@<设备局域网IP>:/va
 ssh root@<设备局域网IP> "dpkg -i /var/root/com.local.airvoice7_1.0.0_iphoneos-arm.deb && killall -9 SpringBoard"
 ```
 
-> **提示**：`postinst` 脚本会自动创建 `/var/mobile/Library/AirVoice7/` 运行目录、写入默认 `config.json`（若尚不存在）、向 `/var/mobile/Library/TCC/TCC.db` 注册 `kTCCServiceMicrophone` 麦克风免弹窗授权、以 `mobile` 最小权限加载 `airvoice7d` (`com.airvoice7.daemon`) LaunchDaemon，并刷新 `uicache` 桌面图标缓存。
+> **提示**：`postinst` 脚本会自动创建 `/var/mobile/Library/AirVoice7/` 运行目录、写入默认 6 字段 `config.json`（若尚不存在）、向 `/var/mobile/Library/TCC/TCC.db` 注册 `kTCCServiceMicrophone` 麦克风免弹窗授权、以 `mobile` 最小权限加载 `airvoice7d` (`com.airvoice7.daemon`) LaunchDaemon，并刷新 `uicache` 桌面图标缓存。
 
 ### 4. 配置 API 密钥 (`/var/mobile/Library/AirVoice7/config.json`)
 
-可在运行 `install-ipa-deb.ts` 前在本地创建 `config.json`（或 `dist/config.json`）自动同步，或直接编辑设备上的 `/var/mobile/Library/AirVoice7/config.json` 填入你的语音识别（ASR）与大模型（LLM）API Key：
+可在运行 `install-ipa-deb.ts` 前在本地创建 `config.json`（或 `dist/config.json`）自动同步，或直接编辑设备上的 `/var/mobile/Library/AirVoice7/config.json` 填入你的语音识别（ASR）与大模型（LLM）API Key（精简 6 字段格式，守护进程读取时自动兼容 UTF-8 BOM 与常见尾随逗号）：
 
 ```json
 {
   "asrUrl": "https://api.siliconflow.cn/v1/audio/transcriptions",
   "asrApiKey": "sk-你的硅基流动API密钥",
   "asrModel": "FunAudioLLM/SenseVoiceSmall",
-  "llmUrl": "https://api.deepseek.com/chat/completions",
+  "llmUrl": "https://api.deepseek.com",
   "llmApiKey": "sk-你的DeepSeek或OpenAI兼容API密钥",
-  "llmModel": "deepseek-chat",
-  "systemPrompt": "你是一个高效的键盘语音输入助手。请直接输出可直接上屏插入的最终文本，不要添加多余的客套话或Markdown代码块围栏。",
-  "wakePrefixes": ["问一下", "翻译成英文", "翻译成中文", "润色"],
-  "timeoutMs": 15000
+  "llmModel": "deepseek-flash"
 }
 ```
+
+> **双通道职责划分**：
+> - **键盘麦克风 = 纯 ASR 语音转文字输入**：仅调用 `asrUrl` / `asrApiKey` / `asrModel`，清洗标签后直接上屏，绝不调用大模型或做唤醒词分流；
+> - **Home 键 Siri = ASR + DeepSeek 多轮连续对话**：先经 ASR 识别语音，再通过 `llmUrl` / `llmApiKey` / `llmModel` 连接 DeepSeek 展开带最近 10 轮（20 条消息）滑动窗口上下文的连续对话。
 
 **字段详解**：
 
@@ -107,29 +108,27 @@ ssh root@<设备局域网IP> "dpkg -i /var/root/com.local.airvoice7_1.0.0_iphone
 | `asrUrl` | `string` | `https://api.siliconflow.cn/v1/audio/transcriptions` | OpenAI `/v1/audio/transcriptions` 兼容的 Multipart 语音转写接口地址（兼容别名 `asr_url`；自建内网无鉴权 Whisper 服务可留空 `asrApiKey`） |
 | `asrApiKey` | `string` | `""` | ASR 服务 API Key（兼容别名 `asr_api_key` / `apiKey` / `api_key`；自动剥离 UTF-8 BOM、首尾空白及误填的 `Bearer ` 前缀） |
 | `asrModel` | `string` | `FunAudioLLM/SenseVoiceSmall` | 语音识别模型名称（兼容别名 `asr_model`；原生支持自动过滤 SenseVoice `<\|...\|>` 标签） |
-| `llmUrl` | `string` | `https://api.deepseek.com/chat/completions` | OpenAI `/v1/chat/completions` 兼容的大模型对话接口地址（兼容别名 `llm_url`） |
-| `llmApiKey` | `string` | `""` | LLM 服务 API Key（兼容别名 `llm_api_key`；仅同协议、主机及端口可复用识别密钥，其他服务请分别配置，调用失败回退原文） |
-| `llmModel` | `string` | `deepseek-chat` | 大模型名称（兼容别名 `llm_model`，如 `deepseek-chat`、`gpt-4o-mini` 等） |
-| `systemPrompt` | `string` | 键盘直出提示词 | 控制 AI 输出不带废话与代码块围栏的系统级提示词（兼容别名 `system_prompt`） |
-| `wakePrefixes` | `string[]` | `["问一下", "翻译成英文", "翻译成中文", "润色"]` | 触发 AI 模式的语音前缀列表（兼容别名 `wake_prefixes`，按顺序前缀匹配） |
-| `timeoutMs` | `number` | `15000` | 单次 TLS 1.3 请求超时时间，单位毫秒，上限 15000（兼容别名 `timeout_ms`） |
+| `llmUrl` | `string` | `https://api.deepseek.com` | Home 键 Siri 使用的 OpenAI 兼容对话接口地址（兼容别名 `llm_url`）。**支持直接填写基地址**（如 `https://api.deepseek.com` 或 `https://api.siliconflow.cn/v1`，守护进程自动去除末尾 `/` 并补全 `/chat/completions`，已带 `/chat/completions` 时不重复拼接） |
+| `llmApiKey` | `string` | `""` | Home 键 Siri 使用的 LLM 服务 API Key（兼容别名 `llm_api_key`；仅同协议、主机及端口可复用 `asrApiKey`，其他服务请分别配置；缺少密钥或调用失败时优雅回退返回原识别文本） |
+| `llmModel` | `string` | `deepseek-flash` | Home 键 Siri 使用的大模型名称（兼容别名 `llm_model`，如 `deepseek-flash`、`deepseek-chat` 等） |
+| `systemPrompt` | `string` (可选) | Siri 口语助手提示词 | 可选扩展字段：自定义 Home 键 Siri 对话的系统级提示词（兼容别名 `system_prompt`） |
+| `timeoutMs` | `number` (可选) | `15000` | 可选扩展字段：单次 TLS 1.3 请求超时时间，单位毫秒，上限 15000（兼容别名 `timeout_ms`） |
 
-修改 `config.json` 后**无需重启守护进程**，下一次点击麦克风说话时即时生效。
+修改 `config.json` 后**无需重启守护进程**，下一次点击键盘麦克风或长按 Home 键唤起 Siri 时即时生效。
 
-### 5. 日常操作：双态图标开关、原生听写动画与 AI 唤醒词
+### 5. 日常操作：双态图标开关、键盘纯 ASR 听写与 Home 键 Siri 连续对话
 
 1. **桌面点击切换总开关**：
-   - **关闭态（OFF 图标）**：不接管系统键盘听写，零后台录音开销。
-   - **点击桌面 `AirVoice7` 图标切换至开启态（ON 图标）**：伴随提示音，桌面图标沿用苹果原厂 iOS 7 超椭圆圆角遮罩原地热切为发光蓄势的 ON 态，后台 `airvoice7d` 就绪。再次点击桌面图标即可随时切回 OFF 态。
-2. **全局键盘原生语音听写（普通直出模式）**：
+   - **关闭态（OFF 图标）**：移除右上角 `8080` 角标，不接管系统键盘听写与 Home 键 Siri，零后台录音开销。
+   - **点击桌面 `Air Voice` 图标切换至开启态（ON 图标）**：伴随提示音，桌面图标沿用苹果原厂 iOS 7 超椭圆圆角遮罩原地热切为发光蓄势的 ON 态并显示 `8080` 数字角标，后台 `airvoice7d` 就绪。再次点击桌面图标即可随时切回 OFF 态。
+2. **全局键盘麦克风：纯 ASR 语音转文字输入**：
    - 在备忘录、Safari 地址栏/搜索框、信息或任意第三方 App 点击输入框唤出系统键盘，直接点击 iOS 7 系统键盘自带的**麦克风键**。
-   - 原生听写界面出现后，插件按实际连接接管听写，保留原生预热。收到录音确认后，用 AudioQueue 的 RMS 和峰值驱动声波。未接管的连接继续走系统路径。成功时恢复键盘并尝试插入文字，失败与取消分开处理。
-3. **AI 唤醒词助手模式（翻译 / 润色 / 问答直接上屏）**：
-   只需在说话开头带上 `wakePrefixes` 中的任意唤醒词，AirVoice7 识别后会自动将后续指令交给大模型处理，并把**处理后的最终结果**直接输入到光标处：
-   - **智能问答（`"问一下..."`）**：说 *“问一下 iPad Air 一代是什么时候发布的，搭载什么处理器”* -> 光标处直接输入精炼答案。
-   - **中译英（`"翻译成英文..."`）**：说 *“翻译成英文 抱歉我今天在路上有点堵车，大概晚十分钟到”* -> 光标处直接上屏自然流畅的英文句子。
-   - **英/外译中（`"翻译成中文..."`）**：说 *“翻译成中文 Stay hungry, stay foolish”* -> 光标处直接上屏中文译文。
-   - **口语润色（`"润色..."`）**：说 *“润色 这个方案我觉得还差点意思，大家再改改明天给我看”* -> 光标处直接上屏得体专业的书面表达。
+   - 原生听写界面出现后，插件按实际连接接管听写，保留原生预热；收到录音确认后，用 AudioQueue 的 RMS 和峰值驱动声波。说完点击 **“完成”** 后仅执行单次云端 ASR 转写（不调用 LLM），成功时恢复键盘并将纯净文本插入光标处，失败与取消分开处理。
+3. **Home 键原生 Siri：ASR + DeepSeek 自动续录多轮连续对话**：
+   - **长按 Home 键唤起原生 Siri**：确保桌面 `Air Voice` 为 **ON 态**（即使系统设置中关闭了 Siri 也可直接唤起）。长按物理 Home 键呼出 iOS 7 原生 Siri 界面，伴随原版提示音与底部声波球跳动，直接开口提问。
+   - **点击声波球获取 DeepSeek 回复**：说完当轮问题后点击底部 Siri 声波球结束录音，Tweak 请求 `POST /siri/stop`，由 `airvoice7d` 完成云端 SenseVoice 转写与 DeepSeek（默认 `https://api.deepseek.com` -> `/chat/completions`，`deepseek-flash`）多轮对话，并通过原生 `SAUIAddViews` 对话气泡在 Siri 界面同时展示你的提问与 AI 回复。
+   - **自动重新进入录音态开启下一轮追问**：当轮回复展示约 **`0.8 秒`** 后，若 Siri 仍处于打开状态，插件会自动再次播放开始提示音、重新点亮声波球并发起新一轮 `POST /start` 录音，无需再次长按 Home 键或手动点击按钮即可连续追问（后台自动维护最近 10 轮有界上下文记忆）。
+   - **按 Home 键退出或锁屏自动清空上下文**：对话结束时，**按一下 Home 键退出 Siri**（或直接**锁屏**、点击桌面图标切回 OFF 态），插件会立即停止自动续录并发起 `POST /siri/reset`（处理中并发 `POST /cancel`）清空本次对话历史，下次长按 Home 键将开启全新会话。
 
 #### 排查有动画、无声音或无文字
 
@@ -158,7 +157,7 @@ ASR 成功后，插件先通知系统听写控制器结束等待。若仍在运�
 
 升级时先关闭旧版 Air Web 阅读模式，更新 Air Web DEB，再更新 Air Voice DEB，最后重新打开 Safari。旧版 Air Web 会占用 8080。只使用 Air Voice 时无需安装 Air Web。
 
-- airvoice7d 仅监听 127.0.0.1:8080，旧的 18080 不再监听。键盘和诊断工具走 127.0.0.1，控制请求要求 X-AirVoice-Control: 1 且不得带 Origin。该标记不能认证本机进程。原有 Plist 备用通道保留。
+- airvoice7d 仅监听 127.0.0.1:8080，旧的 18080 不再监听。键盘、Siri 和诊断工具走 127.0.0.1（控制端点含 `GET /health`、`POST /start`、`POST /stop`、`POST /cancel`、`POST /siri/stop`、`POST /siri/reset`），控制请求要求 `X-AirVoice-Control: 1` 且不得带 `Origin`。该标记不能认证本机进程。原有 Plist 备用通道保留。
 - 本机示例 <http://127.0.0.1:8080/https/example.com/>。Air Web 处理 Safari 导航，Air Voice 负责 DNS、TLS、重定向、gzip 和只读页面生成。不会把上游脚本或登录信息转发给浏览器。最多四个并发阅读任务，HTML 输入上限 1 MiB，单次下载正文和解压上限各 2 MiB。公网 IPv4 地址过滤仅作用于阅读和聊天，不影响自建内网语音服务。
-- 开启 Air Voice 时，主屏幕图标右上角显示系统数字角标 8080，关闭后角标消失。角标表示听写开关状态。关闭听写后仍保留本机阅读服务，局域网设备无法直接访问。
+- 开启 Air Voice 时，主屏幕图标右上角显示系统数字角标 8080，关闭后角标消失。角标表示听写与 Siri 接管开关状态。关闭开关后仍保留本机阅读服务，局域网设备无法直接访问。
 - 可选聊天使用 Air Web 安装的页面和 /var/mobile/Library/AirWeb7/config.json，密钥与语音配置分开。只允许本机访问。

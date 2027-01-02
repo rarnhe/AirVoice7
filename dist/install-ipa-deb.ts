@@ -16,12 +16,40 @@ function output(file: string, args: string[]): string {
   return r.stdout + r.stderr;
 }
 
+function stripJsonTrailingCommas(input: string): string {
+  let out = '';
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (inStr) {
+      out += ch;
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < input.length && /\s/.test(input[j])) j++;
+      if (j < input.length && (input[j] === '}' || input[j] === ']')) continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
 function loadLocalConfigForSync(): { sourcePath: string; shQuotedAsciiJson: string } | null {
   const candidates = [join(dir, 'config.json'), join(dir, '..', 'config.json')];
   const keyFields = ['asrApiKey', 'asr_api_key', 'apiKey', 'api_key', 'llmApiKey', 'llm_api_key'];
   for (const candidate of candidates) {
     if (!existsSync(candidate)) continue;
-    const raw = readFileSync(candidate, 'utf8').replace(/^\uFEFF/, '');
+    const raw = stripJsonTrailingCommas(readFileSync(candidate, 'utf8').replace(/^\uFEFF/, ''));
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const hasNonEmptyKey = keyFields.some(k => typeof parsed[k] === 'string' && String(parsed[k]).trim().length > 0);
     if (!hasNonEmptyKey) continue;
@@ -38,7 +66,11 @@ function loadLocalConfigForSync(): { sourcePath: string; shQuotedAsciiJson: stri
 async function main(): Promise<void> {
   const mode = process.argv[2] ?? 'both';
   if (mode === '--help') {
-    console.log(`& "${process.execPath}" ".\\install-ipa-deb.ts" [both|ipa|deb]\n默认通过 USB 先安装 AirVoice7.ipa，再安装 DEB 并检查后台服务（若存在本地 config.json 且含密钥则自动同步至设备）。`);
+    console.log(
+      `& "${process.execPath}" ".\\install-ipa-deb.ts" [both|ipa|deb]\n` +
+      '默认通过 USB 先安装 AirVoice7.ipa，再安装 DEB 并检查后台服务。\n' +
+      '若本地存在 6 字段 config.json（asrUrl/asrApiKey/asrModel 供键盘纯 ASR 语音转文字，llmUrl/llmApiKey/llmModel 供 Home 键 Siri DeepSeek 多轮连续对话）且含非空密钥，将自动同步至设备 /var/mobile/Library/AirVoice7/config.json。'
+    );
     return;
   }
   if (!['both', 'ipa', 'deb'].includes(mode)) throw new Error('模式必须为 both、ipa 或 deb');
@@ -79,7 +111,7 @@ async function main(): Promise<void> {
         'mkdir -p /var/mobile/Library/AirVoice7',
         'tmpcfg=$(mktemp /var/mobile/Library/AirVoice7/.config.XXXXXX)',
         'printf "%s\\n" ' + localCfg.shQuotedAsciiJson + ' > "$tmpcfg"',
-        'chmod 0644 "$tmpcfg"',
+        'chmod 0600 "$tmpcfg"',
         'chown mobile:mobile "$tmpcfg" 2>/dev/null || true',
         'mv -f "$tmpcfg" /var/mobile/Library/AirVoice7/config.json',
         'chown mobile:mobile /var/mobile/Library/AirVoice7 /var/mobile/Library/AirVoice7/config.json 2>/dev/null || true'

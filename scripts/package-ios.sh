@@ -244,11 +244,9 @@ if [ ! -f "${RUNTIME_DIR}/config.json" ]; then
   "asrUrl": "https://api.siliconflow.cn/v1/audio/transcriptions",
   "asrApiKey": "",
   "asrModel": "FunAudioLLM/SenseVoiceSmall",
-  "llmUrl": "https://api.deepseek.com/chat/completions",
+  "llmUrl": "https://api.deepseek.com",
   "llmApiKey": "",
-  "llmModel": "deepseek-chat",
-  "wakePrefixes": ["问一下", "翻译成英文", "翻译成中文", "润色"],
-  "timeoutMs": 15000
+  "llmModel": "deepseek-flash"
 }
 CFGEOF
 fi
