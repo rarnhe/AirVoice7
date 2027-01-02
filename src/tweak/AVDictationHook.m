@@ -209,16 +209,14 @@ static void ClearSiriOverlay(void) {
 
 static UIWindow *FindSiriKeyWindow(void) {
     UIApplication *app = [UIApplication sharedApplication];
-    UIWindow *win = app.keyWindow;
-    if (!win || win.hidden) {
-        for (UIWindow *w in app.windows) {
-            if (!w.hidden && w.bounds.size.height > 200.0) {
-                win = w;
-                break;
-            }
-        }
+    Class sbWinCls = NSClassFromString(@"SBAssistantWindow");
+    UIWindow *best = nil;
+    for (UIWindow *w in app.windows) {
+        if (w.hidden || w.bounds.size.height <= 200.0) continue;
+        if (sbWinCls && [w isKindOfClass:sbWinCls]) return w;
+        if (!best || w.windowLevel >= best.windowLevel) best = w;
     }
-    return win;
+    return best ?: app.keyWindow;
 }
 
 static void ShowSiriOverlay(NSString *rawText, NSString *replyText) {
@@ -276,21 +274,38 @@ static inline void ClearSiriOverlay(void) {}
 static inline void ShowSiriOverlay(NSString *rawText, NSString *replyText) { (void)rawText; (void)replyText; }
 #endif
 
+__attribute__((noinline))
 static void SetAceId(__unsafe_unretained id obj) {
     if ([obj respondsToSelector:@selector(setAceId:)]) {
         [obj setAceId:[[NSUUID UUID] UUIDString]];
     }
 }
 
-static void NotifySiriDelegate1(__unsafe_unretained id conn, SEL sel) {
+__attribute__((noinline))
+static void TrySet(__unsafe_unretained id obj, SEL sel, __unsafe_unretained id val) {
+    if ([obj respondsToSelector:sel]) {
+        ((void (*)(id, SEL, id))[obj methodForSelector:sel])(obj, sel, val);
+    }
+}
+
+__attribute__((noinline))
+static void NotifySiriDelegate(__unsafe_unretained id conn, SEL sel, __unsafe_unretained id arg) {
     if (!conn) return;
     id sdel = [conn respondsToSelector:@selector(speechDelegate)] ? [conn speechDelegate] : nil;
     id del = [conn respondsToSelector:@selector(delegate)] ? [conn delegate] : nil;
     id target = (sdel && [sdel respondsToSelector:sel]) ? sdel : ((del && [del respondsToSelector:sel]) ? del : nil);
-    if (target) ((void (*)(id, SEL, id))[target methodForSelector:sel])(target, sel, conn);
+    if (!target) return;
+    if (arg) ((void (*)(id, SEL, id, id))[target methodForSelector:sel])(target, sel, conn, arg);
+    else ((void (*)(id, SEL, id))[target methodForSelector:sel])(target, sel, conn);
 }
 
+static char kPathSiriStart[] = "/siri/start";
+static char kPathSiriStop[] = "/siri/stop";
+static char kPathSiriReset[] = "/siri/reset";
+static char kPathCancel[] = "/cancel";
+
 static void PresentSiriConversation(__unsafe_unretained id conn, NSString *rawText, NSString *replyText) {
+    static char kSAObjPath[] = "/System/Library/PrivateFrameworks/SAObjects.framework/SAObjects";
     ShowSiriOverlay(rawText, replyText);
     id del = [conn respondsToSelector:@selector(delegate)] ? [conn delegate] : nil;
     if (!del) return;
@@ -298,7 +313,7 @@ static void PresentSiriConversation(__unsafe_unretained id conn, NSString *rawTe
         if ((rawText.length > 0 || replyText.length > 0) &&
             [del respondsToSelector:@selector(assistantConnection:receivedCommand:)]) {
             if (!NSClassFromString(@"SAUIAddViews")) {
-                dlopen("/System/Library/PrivateFrameworks/SAObjects.framework/SAObjects", RTLD_LAZY);
+                dlopen(kSAObjPath, RTLD_LAZY);
             }
             Class addViewsCls = NSClassFromString(@"SAUIAddViews");
             Class userViewCls = NSClassFromString(@"SAUIUserUtteranceView");
@@ -307,22 +322,22 @@ static void PresentSiriConversation(__unsafe_unretained id conn, NSString *rawTe
                 NSMutableArray *views = [NSMutableArray array];
                 if (rawText.length > 0 && userViewCls) {
                     id uv = [[userViewCls alloc] init];
-                    if ([uv respondsToSelector:@selector(setText:)]) [uv setText:rawText];
+                    TrySet(uv, @selector(setText:), rawText);
                     SetAceId(uv);
                     [views addObject:uv];
                 }
                 if (replyText.length > 0 && asstViewCls) {
                     id av = [[asstViewCls alloc] init];
-                    if ([av respondsToSelector:@selector(setText:)]) [av setText:replyText];
-                    if ([av respondsToSelector:@selector(setSpeakableText:)]) [av setSpeakableText:replyText];
+                    TrySet(av, @selector(setText:), replyText);
+                    TrySet(av, @selector(setSpeakableText:), replyText);
                     SetAceId(av);
                     [views addObject:av];
                 }
                 if (views.count > 0) {
                     id cmd = [[addViewsCls alloc] init];
                     SetAceId(cmd);
-                    if ([cmd respondsToSelector:@selector(setDialogPhase:)]) [cmd setDialogPhase:@"Completion"];
-                    if ([cmd respondsToSelector:@selector(setViews:)]) [cmd setViews:views];
+                    TrySet(cmd, @selector(setDialogPhase:), @"Completion");
+                    TrySet(cmd, @selector(setViews:), views);
                     [del assistantConnection:conn receivedCommand:cmd];
                 }
             }
@@ -341,6 +356,7 @@ void HandleAFSiriCancelOrReset(__unsafe_unretained id conn) {
     ClearSiriOverlay();
     if (!gSiriActive && !gSiriStarting && gSiriState == AirVoiceTweakStateIdle) return;
 
+    NSLog(@"[AVT] siri reset %d/%d", wasRecordingOrStarting, wasProcessing);
     gSiriActive = NO;
     gSiriStarting = NO;
     gSiriStopPending = NO;
@@ -350,14 +366,14 @@ void HandleAFSiriCancelOrReset(__unsafe_unretained id conn) {
     gActiveSiriConn = nil;
 
     if (wasRecordingOrStarting) AudioServicesPlaySystemSound(1112);
-    if (targetConn) NotifySiriDelegate1(targetConn, @selector(assistantConnectionSpeechRecordingDidCancel:));
+    if (targetConn) NotifySiriDelegate(targetConn, @selector(assistantConnectionSpeechRecordingDidCancel:), nil);
     if (wasProcessing) {
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-            SendLoopbackPostEx("/cancel", 600, YES, nil, nil);
+            SendLoopbackPostEx(kPathCancel, 600, YES, nil, nil);
         });
     }
     dispatch_async(AirVoiceNetQueue(), ^{
-        SendLoopbackPostEx("/siri/reset", 2000, YES, nil, nil);
+        SendLoopbackPostEx(kPathSiriReset, 2000, YES, nil, nil);
     });
 }
 
@@ -375,6 +391,7 @@ void HandleAFSiriAutoEndpoint(void) {
         return;
     }
     if (gSiriActive && (gSiriState == AirVoiceTweakStateRecording || gSiriStarting) && gActiveSiriConn) {
+        NSLog(@"[AVT] siri vad");
         HandleAFSiriStopSpeech(gActiveSiriConn);
     }
 }
@@ -390,15 +407,17 @@ void HandleAFSiriStartSpeech(__unsafe_unretained id conn) {
     gActiveSiriConn = conn;
 
     id strongConn = conn;
-    NotifySiriDelegate1(strongConn, @selector(assistantConnectionSpeechRecordingWillBegin:));
+    NSLog(@"[AVT] siri start %@", [strongConn respondsToSelector:@selector(delegate)] ? [strongConn delegate] : nil);
+    NotifySiriDelegate(strongConn, @selector(assistantConnectionRequestWillStart:), nil);
+    NotifySiriDelegate(strongConn, @selector(assistantConnectionSpeechRecordingWillBegin:), nil);
     if (myEpoch != gSiriEpoch || !gSiriActive || gActiveSiriConn != strongConn) return;
 
     dispatch_async(AirVoiceNetQueue(), ^{
-        BOOL ok = SendLoopbackPostEx("/siri/start", 3000, YES, nil, nil);
+        BOOL ok = SendLoopbackPostEx(kPathSiriStart, 3000, YES, nil, nil);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (myEpoch != gSiriEpoch || !gSiriActive || gActiveSiriConn != strongConn) return;
             if (!ok) {
-                NSLog(@"[AVT] siri /siri/start failed");
+                NSLog(@"[AVT] siri /start fail");
                 gSiriActive = NO;
                 gSiriStarting = NO;
                 gSiriStopPending = NO;
@@ -406,12 +425,21 @@ void HandleAFSiriStartSpeech(__unsafe_unretained id conn) {
                 gSiriEpoch++;
                 gActiveSiriConn = nil;
                 AudioServicesPlaySystemSound(1112);
-                NotifySiriDelegate1(strongConn, @selector(assistantConnectionSpeechRecordingDidCancel:));
+                NotifySiriDelegate(strongConn, @selector(assistantConnectionSpeechRecordingDidCancel:), nil);
                 return;
             }
             gSiriStarting = NO;
             gSiriState = AirVoiceTweakStateRecording;
-            NotifySiriDelegate1(strongConn, @selector(assistantConnectionSpeechRecordingDidBegin:));
+            SEL routeSel = @selector(assistantConnection:speechRecordingDidBeginOnAVRecordRoute:);
+            id sdel = [strongConn respondsToSelector:@selector(speechDelegate)] ? [strongConn speechDelegate] : nil;
+            id del = [strongConn respondsToSelector:@selector(delegate)] ? [strongConn delegate] : nil;
+            if ([sdel respondsToSelector:routeSel] || [del respondsToSelector:routeSel]) {
+                NotifySiriDelegate(strongConn, routeSel, @"BuiltInMicrophone");
+            } else {
+                NotifySiriDelegate(strongConn, @selector(assistantConnectionSpeechRecordingDidBegin:), nil);
+            }
+            NotifySiriDelegate(strongConn, @selector(assistantConnectionDidChangeAudioRecordingPower:), nil);
+            NSLog(@"[AVT] siri began");
             if (gSiriStopPending && gActiveSiriConn == strongConn) {
                 HandleAFSiriStopSpeech(strongConn);
             }
@@ -430,16 +458,18 @@ void HandleAFSiriStopSpeech(__unsafe_unretained id conn) {
     gSiriState = AirVoiceTweakStateProcessing;
     gSiriStopPending = NO;
     uint64_t myEpoch = ++gSiriEpoch;
-    NotifySiriDelegate1(conn, @selector(assistantConnectionSpeechRecordingDidEnd:));
+    NSLog(@"[AVT] siri stop");
+    NotifySiriDelegate(conn, @selector(assistantConnectionSpeechRecordingDidEnd:), nil);
 
     id strongConn = conn;
     dispatch_async(AirVoiceNetQueue(), ^{
         NSString *replyText = nil;
         NSString *rawText = nil;
-        BOOL ok = SendLoopbackPostEx("/siri/stop", 35000, YES, &replyText, &rawText);
+        BOOL ok = SendLoopbackPostEx(kPathSiriStop, 35000, YES, &replyText, &rawText);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (myEpoch != gSiriEpoch || !gSiriActive || !IsAirVoiceEnabled()) return;
             gSiriState = AirVoiceTweakStateIdle;
+            NSLog(@"[AVT] siri reply %d %lu/%lu", ok, (unsigned long)rawText.length, (unsigned long)replyText.length);
             PresentSiriConversation(strongConn, rawText, replyText);
             if (ok && gSiriActive && IsAirVoiceEnabled()) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

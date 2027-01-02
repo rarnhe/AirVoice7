@@ -25,8 +25,11 @@
 - (void)dictationConnectionSpeechRecordingDidBegin:(id)connection;
 - (void)dictationConnectionSpeechRecordingDidEnd:(id)connection;
 - (void)dictationConnectionSpeechRecordingDidCancel:(id)connection;
+- (void)assistantConnectionRequestWillStart:(id)connection;
 - (void)assistantConnectionSpeechRecordingWillBegin:(id)connection;
 - (void)assistantConnectionSpeechRecordingDidBegin:(id)connection;
+- (void)assistantConnection:(id)connection speechRecordingDidBeginOnAVRecordRoute:(id)route;
+- (void)assistantConnectionDidChangeAudioRecordingPower:(id)connection;
 - (void)assistantConnectionSpeechRecordingDidEnd:(id)connection;
 - (void)assistantConnectionSpeechRecordingDidCancel:(id)connection;
 - (void)assistantConnection:(id)connection receivedCommand:(id)command;

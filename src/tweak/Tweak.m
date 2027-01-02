@@ -282,9 +282,17 @@ static void hook_DictEntry1(__unsafe_unretained id self, SEL _cmd, __unsafe_unre
 
 static void hook_SiriEntryVoid0(__unsafe_unretained id self, SEL _cmd) {
     CountHook(self, _cmd);
-    InstallAssistantServicesHooks();
     AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 12, 12);
     if (slot && slot->orig) ((void (*)(id, SEL))slot->orig)(self, _cmd);
+    InstallAssistantServicesHooks();
+}
+
+static BOOL hook_SiriEntryBool0(__unsafe_unretained id self, SEL _cmd) {
+    CountHook(self, _cmd);
+    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 12, 12);
+    BOOL ret = (slot && slot->orig) ? ((BOOL (*)(id, SEL))slot->orig)(self, _cmd) : NO;
+    InstallAssistantServicesHooks();
+    return ret;
 }
 
 static void hook_SiriEntryObj1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id arg) {
@@ -294,18 +302,28 @@ static void hook_SiriEntryObj1(__unsafe_unretained id self, SEL _cmd, __unsafe_u
     if (slot && slot->orig) ((void (*)(id, SEL, id))slot->orig)(self, _cmd, arg);
 }
 
-static void hook_SiriButtonUp1(__unsafe_unretained id self, SEL _cmd, NSInteger source) {
+static void hook_SiriButtonUp1(__unsafe_unretained id self, SEL _cmd, int source) {
     CountHook(self, _cmd);
     InstallAssistantServicesHooks();
     AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 12, 12);
-    if (slot && slot->orig) ((void (*)(id, SEL, NSInteger))slot->orig)(self, _cmd, source);
+    if (slot && slot->orig) ((void (*)(id, SEL, int))slot->orig)(self, _cmd, source);
+    InstallAssistantServicesHooks();
 }
 
-static BOOL hook_SiriButtonDown2(__unsafe_unretained id self, SEL _cmd, NSInteger source, NSInteger event) {
+static BOOL hook_SiriButtonDown2(__unsafe_unretained id self, SEL _cmd, int source, int event) {
     CountHook(self, _cmd);
     InstallAssistantServicesHooks();
     AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 12, 12);
-    return (slot && slot->orig) ? ((BOOL (*)(id, SEL, NSInteger, NSInteger))slot->orig)(self, _cmd, source, event) : NO;
+    BOOL ret = (slot && slot->orig) ? ((BOOL (*)(id, SEL, int, int))slot->orig)(self, _cmd, source, event) : NO;
+    InstallAssistantServicesHooks();
+    return ret;
+}
+
+static BOOL hook_SiriRecordingBool0(__unsafe_unretained id self, SEL _cmd) {
+    CountHook(self, _cmd);
+    if (IsSiriRecordingActive()) return YES;
+    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 20, 20);
+    return (slot && slot->orig) ? ((BOOL (*)(id, SEL))slot->orig)(self, _cmd) : NO;
 }
 
 static void hook_SBLaunch1(__unsafe_unretained id self, SEL _cmd, int loc) {
@@ -395,29 +413,33 @@ static const AirVoiceHookSpec kAFSiriConnHooks[] = {
     { "startSpeechRequestWithSpeechFileAtURL:", (IMP)hook_AFSiriStart1, NULL, 15 },
     { "stopSpeech", (IMP)hook_AFSiriVoid0, NULL, 17 },
     { "stopSpeechWithOptions:", (IMP)hook_AFSiriVoid1, NULL, 17 },
+    { "cancelSpeech", (IMP)hook_AFSiriVoid0, NULL, 18 },
     { "cancelRequest", (IMP)hook_AFSiriVoid0, NULL, 18 },
     { "endSession", (IMP)hook_AFSiriVoid0, NULL, 19 },
     { "clearContext", (IMP)hook_AFSiriVoid0, NULL, 19 },
     { "assistantIsSupported", (IMP)hook_Bool0, NULL, 1 },
     { "isAvailable", (IMP)hook_Bool0, NULL, 1 },
     { "isReadyForLanguageCode:", (IMP)hook_Bool1, NULL, 1 },
+    { "isRecording", (IMP)hook_SiriRecordingBool0, NULL, 20 },
     { "averagePower", (IMP)hook_AudioLevel0, NULL, 13 },
     { "peakPower", (IMP)hook_AudioLevel0, NULL, 14 },
     { "preheat", (IMP)hook_AFSiriVoid0, NULL, 16 }
 };
 
 static const AirVoiceHookSpec kSBAssistantHooks[] = {
-    { "activate", (IMP)hook_SiriEntryVoid0, NULL, 12 },
-    { "activateIgnoringTouches", (IMP)hook_SiriEntryVoid0, NULL, 12 },
+    { "activateIgnoringTouches", (IMP)hook_SiriEntryBool0, NULL, 12 },
     { "handleSiriButtonDownEventFromSource:activationEvent:", (IMP)hook_SiriButtonDown2, NULL, 12 },
     { "handleSiriButtonUpEventFromSource:", (IMP)hook_SiriButtonUp1, NULL, 12 },
-    { "_loadPlugin", (IMP)hook_SiriEntryVoid0, NULL, 12 }
+    { "_loadPlugin", (IMP)hook_SiriEntryVoid0, NULL, 12 },
+    { "supportedAndEnabled", (IMP)hook_Bool0, NULL, 1 }
 };
 
 static const AirVoiceHookSpec kAFUISiriSessionHooks[] = {
     { "startRequestWithOptions:", (IMP)hook_SiriEntryObj1, NULL, 12 },
     { "cancelSpeechRequest", (IMP)hook_SiriEntryVoid0, NULL, 12 },
-    { "end", (IMP)hook_SiriEntryVoid0, NULL, 12 }
+    { "end", (IMP)hook_SiriEntryVoid0, NULL, 12 },
+    { "isSiriAvailable", (IMP)hook_Bool0, NULL, 1 },
+    { "recordingPowerLevel", (IMP)hook_AudioLevel0, NULL, 13 }
 };
 
 __attribute__((noinline))
@@ -429,7 +451,8 @@ static void InstallAssistantServicesHooks(void) {
     Class siriCls = NSClassFromString(@"AFConnection");
     if (!cls || !siriCls) {
         static void *framework;
-        if (!framework) framework = dlopen("/System/Library/PrivateFrameworks/AssistantServices.framework/AssistantServices", RTLD_LAZY);
+        static char kAsstPath[] = "/System/Library/PrivateFrameworks/AssistantServices.framework/AssistantServices";
+        if (!framework) framework = dlopen(kAsstPath, RTLD_LAZY);
         if (!framework) NSLog(@"[AVT] dlopen %s", dlerror());
         cls = NSClassFromString(@"AFDictationConnection");
         siriCls = NSClassFromString(@"AFConnection");
@@ -489,6 +512,12 @@ static void OnAppResignActiveCF(CFNotificationCenterRef center, void *observer, 
 
 __attribute__((constructor))
 static void AirVoiceTweakInit(void) {
+    static char kNLvl[] = APP_NOTIFY_LEVEL;
+    static char kNTgl[] = APP_NOTIFY_TOGGLE;
+    static char kNSt[] = APP_NOTIFY_STATE;
+    static char kNTwk[] = APP_NOTIFY_TWEAK;
+    static char kNSE[] = APP_NOTIFY_SIRI_ENDPOINT;
+    static char kNLck[] = AIRVOICE_LOCKSTATE_NOTIFY;
     @autoreleasepool {
         NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier] ?: @"";
         gIsSpringBoard = [bundleId isEqualToString:@"com.apple.springboard"];
@@ -496,14 +525,14 @@ static void AirVoiceTweakInit(void) {
             [bundleId isEqualToString:@"com.apple.SiriViewService"] ||
             [[bundleId lowercaseString] hasPrefix:@"com.apple.siri"];
 
-        notify_register_check(APP_NOTIFY_LEVEL, &gLevelToken);
-        notify_register_check(APP_NOTIFY_TOGGLE, &gToggleToken);
-        notify_register_check(APP_NOTIFY_STATE, &gStateSyncToken);
+        notify_register_check(kNLvl, &gLevelToken);
+        notify_register_check(kNTgl, &gToggleToken);
+        notify_register_check(kNSt, &gStateSyncToken);
 
         if (gIsSpringBoard) {
-            if (notify_register_check(APP_NOTIFY_TWEAK, &gTweakActiveToken) == NOTIFY_STATUS_OK) {
+            if (notify_register_check(kNTwk, &gTweakActiveToken) == NOTIFY_STATUS_OK) {
                 notify_set_state(gTweakActiveToken, 1);
-                notify_post(APP_NOTIFY_TWEAK);
+                notify_post(kNTwk);
             }
             uint64_t initial = ReadDiskState() ? 1 : 0;
             SyncNotifyStates(initial);
@@ -519,7 +548,7 @@ static void AirVoiceTweakInit(void) {
         }
 
         if (![bundleId isEqualToString:@APP_BUNDLE_ID]) {
-            notify_register_dispatch(APP_NOTIFY_STATE, &gStateWatchToken, dispatch_get_main_queue(), ^(int token) {
+            notify_register_dispatch(kNSt, &gStateWatchToken, dispatch_get_main_queue(), ^(int token) {
                 (void)token;
                 if (gIsSpringBoard) RefreshSpringBoardIcon();
                 if (!IsAirVoiceEnabled()) {
@@ -532,11 +561,11 @@ static void AirVoiceTweakInit(void) {
         }
 
         if (gIsSiriProcess) {
-            notify_register_dispatch(APP_NOTIFY_SIRI_ENDPOINT, &gSiriEndpointToken, dispatch_get_main_queue(), ^(int token) {
+            notify_register_dispatch(kNSE, &gSiriEndpointToken, dispatch_get_main_queue(), ^(int token) {
                 (void)token;
                 HandleAFSiriAutoEndpoint();
             });
-            notify_register_dispatch(AIRVOICE_LOCKSTATE_NOTIFY, &gLockWatchToken, dispatch_get_main_queue(), ^(int token) {
+            notify_register_dispatch(kNLck, &gLockWatchToken, dispatch_get_main_queue(), ^(int token) {
                 uint64_t locked = 0;
                 if (notify_get_state(token, &locked) == NOTIFY_STATUS_OK && locked != 0) {
                     if (IsSiriSessionActive()) {
