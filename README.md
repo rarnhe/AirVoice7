@@ -13,9 +13,9 @@
 | src/daemon | 常驻服务、开始与结束提示音、录音会话、识别、AI 及文本处理 |
 | src/audio、src/tls | 内存录音与 HTTP 客户端 |
 | src/shared | 生成的常量、通信协议、回环请求及 Plist 备用通道 |
-| vendor/mbedtls | 编译配置。构建脚本下载 mbedTLS 3.6.2 到 .theos-cache，临时解压编译 |
+| vendor/mbedtls | 编译配置。构建脚本下载 mbedTLS 3.6.8 到 .theos-cache，临时解压编译 |
 
-名称和端口来自 app.manifest.json。description 按指定文本保留历史字样 JavaScriptCore ES5，实际二进制只运行 ObjC/C。proxyPort 为预留字段，服务仅监听 127.0.0.1 的 18080 端口。修改清单后执行 npm run sync:manifest。录音实现文件为 AVAudioRecorder.m，类名使用 AV7AudioRecorder 以避开系统同名类。
+名称和端口来自 app.manifest.json。description 按指定文本保留历史字样 JavaScriptCore ES5，实际二进制只运行 ObjC/C。defaultPort 与 proxyPort 均为 8080，airvoice7d 共用一个监听套接字。修改清单后执行 npm run sync:manifest。录音实现文件为 AVAudioRecorder.m，类名使用 AV7AudioRecorder 以避开系统同名类。
 
 ### 1. 开发环境
 
@@ -28,11 +28,11 @@ npm run typecheck
 npm test
 ```
 
-设备只运行 Objective-C/C。升级时请重新安装两个包。已移除 8080 通用代理、文件管理接口和脚本热更新。若使用旧构建目录，请忽略旧脚本文件。
+设备只运行 Objective-C/C。升级时请重新安装两个包。8080 提供只读网页入口，不支持 CONNECT。若使用旧构建目录，请忽略旧脚本文件。
 
 ### 2. 交叉编译 iOS 7 原生安装包 (`.ipa` + `.deb`)
 
-无需手工配置复杂的交叉编译链，`scripts/build-ios7.ts` 会自动按需下载并缓存 Theos、iPhoneOS 11.4 SDK（设定 `MinimumOSVersion = 7.0`, `ARCHS = arm64`）、面向 arm64 目标的 Linux Clang 工具链、`ldid` 签名工具以及 `mbedTLS 3.6.2` 源码（Ubuntu 22.04/24.04 下自动编译 `libtinfo.so.5` 兼容垫片）：
+无需手工配置复杂的交叉编译链，`scripts/build-ios7.ts` 会自动按需下载并缓存 Theos、iPhoneOS 11.4 SDK（设定 `MinimumOSVersion = 7.0`, `ARCHS = arm64`）、面向 arm64 目标的 Linux Clang 工具链、`ldid` 签名工具以及 `mbedTLS 3.6.8` 源码（Ubuntu 22.04/24.04 下自动编译 `libtinfo.so.5` 兼容垫片）：
 
 ```bash
 npm run build:ios7
@@ -137,7 +137,7 @@ ssh root@<设备局域网IP> "dpkg -i /var/root/com.local.airvoice7_1.0.0_iphone
 
 1. 查看 `runtime` 给出的实际代理、方法和类型编码，结合 `hook`、`skip` 与 `hit` 区分注册和实际调用。高频查询只在第 1、2、4、8… 次打印。预热应调用原实现，检查其后是否命中启动方法。
 2. 在 airvoice7d 日志中核对 `[AVT] cue`。正常顺序为开始音播放、`cue finished`、`start ok=1`、录音、结束音播放、识别返回。出现 `cue fallback` 表示切换到系统录音提示音。检查静音开关、媒体音量和蓝牙输出。日志不能证明扬声器实际出声。录音不足 200 ms、峰值低于 32 或 RMS 低于 4（16 位采样）会返回错误。
-3. 要绕过键盘独立测试，可把电脑本地 18080 端口转发到 iPad 的 18080，打开 AirVoice7 并退出当前听写。运行 `node scripts/check-dictation.ts --record`，看到 Recording 后说话。它会录制 5 秒并把录音提交给设备已配置的识别服务，请使用无敏感信息的短句。脚本检查 idle → recording → 非空文字 → idle，仅打印字数。端口可通过 IOS_PORT 调整。
+3. 要绕过键盘独立测试，可把电脑本地 8080 端口转发到 iPad 的 8080，打开 AirVoice7 并退出当前听写。运行 `node scripts/check-dictation.ts --record`，看到 Recording 后说话。它会录制 5 秒并把录音提交给设备已配置的识别服务，请使用无敏感信息的短句。脚本检查 idle → recording → 非空文字 → idle，仅打印字数。端口可通过 IOS_PORT 调整。
 
 ### 听写结果与光标旁的等待动画
 
@@ -152,3 +152,13 @@ ASR 成功后，插件先通知系统听写控制器结束等待。若仍在运�
 - `FINISH_BEGIN` 后的 `PLACEHOLDER_REMOVE_BEGIN/END` 标记清理阶段。没有待清理的占位符也会经过此阶段。
 - `TEXT_INSERT_BEGIN/END` 标记调用键盘插入方法及返回。若发生 Objective-C 异常，记录 `FINISH_EXCEPTION`，避免重试造成重复输入。
 - `SESSION_RELEASE` 表示本次会话已释放。若中途退出，请保留最后一条日志和同一时刻的前台应用崩溃报告。
+
+
+## Air Web 共用端口
+
+升级时先关闭旧版 Air Web 阅读模式，更新 Air Web DEB，再更新 Air Voice DEB，最后重新打开 Safari。旧版 Air Web 会占用 8080。只使用 Air Voice 时无需安装 Air Web。
+
+- airvoice7d 监听 0.0.0.0:8080，旧的 18080 不再监听。键盘和诊断工具走 127.0.0.1，控制请求要求 X-AirVoice-Control: 1 且不得带 Origin。该标记不能认证本机进程。原有 Plist 备用通道保留。
+- 本机示例 <http://127.0.0.1:8080/https/example.com/>。Air Web 处理 Safari 导航，Air Voice 负责 DNS、TLS、重定向、gzip 和只读页面生成。不会把上游脚本或登录信息转发给浏览器。最多四个并发阅读任务，HTML 输入上限 1 MiB，单次下载正文和解压上限各 2 MiB。公网 IPv4 地址过滤仅作用于阅读和聊天，不影响自建内网语音服务。
+- 同一私有 Wi-Fi 子网的设备可访问 http://设备IPv4:8080/https/example.com/。只接受 en0 所在私网的同子网客户端。仅开放首页和 AWLANAllowed 列出的六个域名，逐跳复核，链接使用相对网关路径。拒绝录音、健康检查和聊天接口。局域网段为明文 HTTP，无用户认证，只适用于可信网络。服务随 airvoice7d 运行，关闭听写或 Safari 改写不会关闭端口。
+- 可选聊天使用 Air Web 安装的页面和 /var/mobile/Library/AirWeb7/config.json，密钥与语音配置分开。只允许本机访问。

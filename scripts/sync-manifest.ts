@@ -186,10 +186,10 @@ ARCHS := ${manifest.archs}
 include $(THEOS)/makefiles/common.mk
 
 TOOL_NAME = ${manifest.daemonName}
-${daemonVar}_FILES = main.m AVService.m AVSound.m AVControlServer.m AVDictationSession.m AVSpeechRecognizer.m AVAssistant.m AVTextProcessor.m AVConfig.m
+${daemonVar}_FILES = main.m AVService.m AWWebServer.m AWResourceLoader.m AWURLRouter.m AWHTMLRewriter.m AVSound.m AVControlServer.m AVDictationSession.m AVSpeechRecognizer.m AVAssistant.m AVTextProcessor.m AVConfig.m
 ${daemonVar}_FRAMEWORKS = Foundation AudioToolbox AVFoundation Security
-${daemonVar}_CFLAGS = -fobjc-arc -fno-objc-exceptions -fno-exceptions -fno-threadsafe-statics -I. -I../shared -I../tls -I../audio -Wno-expansion-to-defined -Wno-deprecated-declarations
-${daemonVar}_LDFLAGS = -Wl,-dead_strip -Wl,-no_encryption -L../audio/build -L../tls/build -lairvoice_audio -lairvoice_tls -lmbedtls -lmbedx509 -lmbedcrypto
+${daemonVar}_CFLAGS = -fobjc-arc -fobjc-exceptions -fno-threadsafe-statics -I. -I../shared -I../tls -I../audio -I$(THEOS)/sdks/iPhoneOS11.4.sdk/usr/include/libxml2 -Wno-expansion-to-defined -Wno-deprecated-declarations
+${daemonVar}_LDFLAGS = -Wl,-dead_strip -Wl,-no_encryption -L../audio/build -L../tls/build -lxml2 -lz -lairvoice_audio -lairvoice_tls -lmbedtls -lmbedx509 -lmbedcrypto
 ${daemonVar}_CODESIGN_FLAGS = -Sentitlements.plist
 
 include $(THEOS_MAKE_PATH)/tool.mk

@@ -9,7 +9,7 @@
   "tweakName": "AirVoiceTweak",
   "notifyPrefix": "com.local.airvoice7",
   "runtimeDir": "/var/mobile/Library/AirVoice7",
-  "defaultPort": 18080,
+  "defaultPort": 8080,
   "minIosVersion": "7.0",
   "sdkVersion": "11.4",
   "archs": "arm64",

@@ -118,6 +118,11 @@ if ! command -v ldid >/dev/null 2>&1; then
   chmod 0755 "$HOME/.local/bin/ldid"
 fi
 
+python3 - "$cache_dir/mbedtls-3.6.8.tar.bz2" <<'PYHASH'
+import hashlib, sys
+if hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest() != 'bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b':
+    sys.exit('mbedTLS archive checksum mismatch')
+PYHASH
 export AIRVOICE_CACHE_DIR="$cache_dir"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

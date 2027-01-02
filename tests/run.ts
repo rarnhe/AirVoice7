@@ -30,7 +30,7 @@ async function main(): Promise<void> {
   assert.match(plist, /CFBundleExecutable<\/key>\s*<string>AirVoice7<\/string>/);
   assert.match(plist, /CFBundleIdentifier<\/key>\s*<string>com\.local\.airvoice7<\/string>/);
   assert.equal(manifest.name, 'AirVoice7');
-  assert.equal(manifest.defaultPort, 18080);
+  assert.equal(manifest.defaultPort, 8080);
   assert.equal(manifest.proxyPort, 8080);
   assert.equal(manifest.daemonLabel, 'com.airvoice7.daemon');
   for (const obsolete of ['assets', 'src/app', 'src/Resources']) assert(!existsSync(obsolete), obsolete);

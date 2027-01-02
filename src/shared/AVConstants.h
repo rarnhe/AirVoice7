@@ -29,6 +29,6 @@
 #define APP_NOTIFY_TWEAK "com.local.airvoice7.tweak"
 #define APP_QUEUE_LABEL "com.local.airvoice7.queue"
 
-#define APP_DEFAULT_PORT 18080
+#define APP_DEFAULT_PORT 8080
 
 #endif

@@ -71,25 +71,25 @@ static void WriteHttpJsonAndClose(int fd, int status, NSString *jsonBody) {
     close(fd);
 }
 
-// Only bodyless commands are supported. Limit both header size and read time.
-static NSString *ReadCommand(int fd) {
-    char buf[4096];
-    size_t used = 0;
-    CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 2;
-    while (used < sizeof(buf)-1 && CFAbsoluteTimeGetCurrent() < deadline) {
-        ssize_t n = recv(fd, buf+used, sizeof(buf)-1-used, 0);
-        if (n <= 0) return nil;
-        used += n;
-        buf[used] = 0;
-        if (!strstr(buf, "\r\n\r\n")) continue;
-        *strstr(buf, "\r\n") = 0;
-        if (!strcmp(buf,"GET /health HTTP/1.1") || !strcmp(buf,"GET /api/health HTTP/1.1")) return @"health";
-        if (!strcmp(buf,"POST /start HTTP/1.1")) return @"start";
-        if (!strcmp(buf,"POST /stop HTTP/1.1")) return @"stop";
-        if (!strcmp(buf,"POST /cancel HTTP/1.1")) return @"cancel";
-        return nil;
+#import "AWGateway.h"
+#include <ifaddrs.h>
+
+// Accept only peers on the same private Wi-Fi subnet, never cellular or VPN.
+static BOOL OnLAN(uint32_t peer, uint32_t local) {
+    uint32_t ip = ntohl(local);
+    if ((ip >> 24) != 10 && (ip >> 20) != 0xac1 && (ip >> 16) != 0xc0a8) return NO;
+    struct ifaddrs *interfaces = NULL;
+    if (getifaddrs(&interfaces)) return NO;
+    BOOL match = NO;
+    for (struct ifaddrs *i = interfaces; i; i = i->ifa_next) {
+        if (!i->ifa_addr || !i->ifa_netmask || i->ifa_addr->sa_family != AF_INET ||
+            strcmp(i->ifa_name,"en0") || ((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr != local) continue;
+        uint32_t mask = ((struct sockaddr_in *)i->ifa_netmask)->sin_addr.s_addr;
+        match = mask && !((peer ^ local) & mask);
+        break;
     }
-    return nil;
+    freeifaddrs(interfaces);
+    return match;
 }
 
 BOOL StartControl(AVDictationSession *session, dispatch_queue_t control) {
@@ -100,7 +100,7 @@ BOOL StartControl(AVDictationSession *session, dispatch_queue_t control) {
     struct sockaddr_in addr = {0};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(APP_DEFAULT_PORT);
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
     if (bind(server, (struct sockaddr *)&addr, sizeof(addr)) || listen(server, 8) ||
         fcntl(server, F_SETFL, O_NONBLOCK) < 0) {
         close(server);
@@ -110,19 +110,33 @@ BOOL StartControl(AVDictationSession *session, dispatch_queue_t control) {
     static dispatch_source_t listener;
     listener = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, server, 0, io);
     if (!listener) { close(server); return NO; }
-    dispatch_semaphore_t slots = dispatch_semaphore_create(12);
+    NSString *secret = [NSUUID UUID].UUIDString;
+    dispatch_semaphore_t loopSlots = dispatch_semaphore_create(12);
+    dispatch_semaphore_t lanSlots = dispatch_semaphore_create(4);
     dispatch_source_set_event_handler(listener, ^{
-        int fd = accept(server, NULL, NULL);
+        struct sockaddr_in peer = {0}, bound = {0};
+        socklen_t len = sizeof(peer);
+        int fd = accept(server,(struct sockaddr *)&peer,&len);
         if (fd < 0) return;
+        if (getsockname(fd,(struct sockaddr *)&bound,&len)) { close(fd); return; }
+        BOOL local = peer.sin_addr.s_addr == htonl(INADDR_LOOPBACK) &&
+                     bound.sin_addr.s_addr == htonl(INADDR_LOOPBACK);
+        if (!local && !OnLAN(peer.sin_addr.s_addr,bound.sin_addr.s_addr)) { close(fd); return; }
+        char ip[INET_ADDRSTRLEN];
+        if (!inet_ntop(AF_INET,&bound.sin_addr,ip,sizeof(ip))) { close(fd); return; }
+        NSString *host = [NSString stringWithFormat:@"%s:%d",ip,APP_DEFAULT_PORT];
+        dispatch_semaphore_t slots = local ? loopSlots : lanSlots;
         if (dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW)) { close(fd); return; }
         dispatch_async(io, ^{
             fcntl(fd, F_SETFL, 0);
             struct timeval tv = {2,0};
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
             setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-            NSString *command = ReadCommand(fd);
+            NSString *command = nil;
+            @try { AWHandleClient(fd,local,host,secret,&command); }
+            @catch (NSException *e) { command = nil; }
             if (!command) {
-                WriteHttpJsonAndClose(fd, 400, @"{\"status\":\"error\"}");
+                close(fd);
                 dispatch_semaphore_signal(slots);
                 return;
             }
