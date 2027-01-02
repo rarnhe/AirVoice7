@@ -18,9 +18,16 @@ static int gStateSyncToken = NOTIFY_TOKEN_INVALID;
 static int gTweakActiveToken = NOTIFY_TOKEN_INVALID;
 static int gStateWatchToken = NOTIFY_TOKEN_INVALID;
 static int gLockWatchToken = NOTIFY_TOKEN_INVALID;
+static BOOL gIsSpringBoard = NO;
 
 static BOOL gCanStop, gCanCancel;
 static int gLevelToken = NOTIFY_TOKEN_INVALID;
+
+static id (*originalBadge)(id, SEL);
+static id AirVoiceBadge(__unsafe_unretained id icon, SEL selector) {
+    if (IsTargetIcon(icon)) return AirVoicePortBadge();
+    return originalBadge ? originalBadge(icon, selector) : nil;
+}
 
 // SpringBoard original IMPs
 static UIImage *(*orig_SBApplicationIcon_generateIconImage)(id, SEL, int) = NULL;
@@ -63,7 +70,7 @@ static float ReadLevel(unsigned tag) {
     return tag == 5 ? fmaxf(0.f, 1.f + db / 60.f) : db;
 }
 
-static void CountHook(id obj, SEL sel);
+static void CountHook(__unsafe_unretained id obj, SEL sel);
 
 static UIImage *hook_SBApplicationIcon_generateIconImage(__unsafe_unretained id self, SEL _cmd, int format) {
     CountHook(self, _cmd);
@@ -101,7 +108,7 @@ static void hook_SBIconController_iconTapped(__unsafe_unretained id self, SEL _c
 #pragma mark - Unified Table-Driven Safe Hook Installation (Strict Exact-Arity)
 
 typedef struct {
-    const char *selName;
+    char selName[56];
     IMP hook;
     IMP *orig;
     uint8_t tag;
@@ -115,36 +122,46 @@ typedef struct {
     uint8_t tag;
 } AirVoiceDynSlot;
 
-static AirVoiceDynSlot gDynSlots[48];
+static AirVoiceDynSlot gDynSlots[64];
 static size_t gDynSlotCount = 0;
 
 __attribute__((noinline))
-static AirVoiceDynSlot *FindDynSlot(SEL sel, uint8_t minTag, uint8_t maxTag) {
-    for (size_t i = 0; i < gDynSlotCount; i++) {
-        if (gDynSlots[i].sel == sel && gDynSlots[i].tag >= minTag && gDynSlots[i].tag <= maxTag) {
-            return &gDynSlots[i];
+static AirVoiceDynSlot *FindDynSlotForTarget(Class cls, SEL sel, uint8_t minTag, uint8_t maxTag) {
+    for (Class c = cls; c; c = class_getSuperclass(c)) {
+        for (size_t i = 0; i < gDynSlotCount; i++) {
+            if (gDynSlots[i].sel == sel && gDynSlots[i].target == c &&
+                gDynSlots[i].tag >= minTag && gDynSlots[i].tag <= maxTag) {
+                return &gDynSlots[i];
+            }
         }
     }
     return NULL;
 }
 
 __attribute__((noinline))
-static void CountHook(id obj, SEL sel) {
-    for (size_t i = 0; i < gDynSlotCount; ++i) {
-        AirVoiceDynSlot *slot = &gDynSlots[i];
-        if (slot->sel != sel || class_isMetaClass(slot->target) != class_isMetaClass(object_getClass(obj))) continue;
-        unsigned n = __sync_add_and_fetch(&slot->calls, 1);
-        // Rate limit high-frequency UIKit probes, retain exact counters.
-        if (slot->tag >= 6 || !(n & (n - 1)))
-            NSLog(@"[AVT] hit %s %s #%u", object_getClassName(obj), sel_getName(sel), n);
-        return;
+static AirVoiceDynSlot *FindDynSlot(__unsafe_unretained id self, SEL sel, uint8_t minTag, uint8_t maxTag) {
+    return FindDynSlotForTarget(object_getClass(self), sel, minTag, maxTag);
+}
+
+__attribute__((noinline))
+static void CountHook(__unsafe_unretained id obj, SEL sel) {
+    for (Class c = object_getClass(obj); c; c = class_getSuperclass(c)) {
+        for (size_t i = 0; i < gDynSlotCount; ++i) {
+            AirVoiceDynSlot *slot = &gDynSlots[i];
+            if (slot->sel != sel || slot->target != c) continue;
+            unsigned n = __sync_add_and_fetch(&slot->calls, 1);
+            // Rate limit high-frequency UIKit probes, retain exact counters.
+            if (slot->tag >= 6 || !(n & (n - 1)))
+                NSLog(@"[AVT] hit %s %s #%u", object_getClassName(obj), sel_getName(sel), n);
+            return;
+        }
     }
 }
 
 static BOOL hook_Bool0(__unsafe_unretained id self, SEL _cmd) {
     CountHook(self, _cmd);
     uint8_t clsTag = class_isMetaClass(object_getClass(self)) ? 1 : 0;
-    AirVoiceDynSlot *slot = FindDynSlot(_cmd, clsTag, clsTag ? 1 : 2);
+    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, clsTag, clsTag ? 1 : 2);
     if (IsAirVoiceEnabled()) return (slot && slot->tag == 2) ? NO : YES;
     return (slot && slot->orig) ? ((BOOL (*)(id, SEL))slot->orig)(self, _cmd) : NO;
 }
@@ -152,13 +169,13 @@ static BOOL hook_Bool0(__unsafe_unretained id self, SEL _cmd) {
 static BOOL hook_Bool1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id arg) {
     CountHook(self, _cmd);
     if (IsAirVoiceEnabled()) return YES;
-    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 1, 1);
+    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 1, 1);
     return (slot && slot->orig) ? ((BOOL (*)(id, SEL, id))slot->orig)(self, _cmd, arg) : NO;
 }
 
 static float hook_AudioLevel0(__unsafe_unretained id self, SEL _cmd) {
     CountHook(self, _cmd);
-    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 3, 5);
+    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 3, 5);
     if (IsRecordingActive()) {
         return ReadLevel(slot ? slot->tag : 5);
     }
@@ -168,20 +185,20 @@ static float hook_AudioLevel0(__unsafe_unretained id self, SEL _cmd) {
 static float hook_AudioLevel1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id view) {
     CountHook(self, _cmd);
     if (IsRecordingActive()) return ReadLevel(5);
-    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 5, 5);
+    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 5, 5);
     return (slot && slot->orig) ? ((float (*)(id, SEL, id))slot->orig)(self, _cmd, view) : 0.0f;
 }
 
 static void hook_AFVoid0(__unsafe_unretained id self, SEL _cmd) {
     CountHook(self, _cmd);
-    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 6, 8);
+    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 6, 8);
     if (!(slot && AVHandleControl(self, slot->tag)) && slot && slot->orig)
         ((void (*)(id, SEL))slot->orig)(self, _cmd);
 }
 
 static void hook_AFVoid1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id arg) {
     CountHook(self, _cmd);
-    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 6, 7);
+    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 6, 7);
     if (!(slot && AVHandleControl(self, slot->tag)) && slot && slot->orig)
         ((void (*)(id, SEL, id))slot->orig)(self, _cmd, arg);
 }
@@ -189,7 +206,7 @@ static void hook_AFVoid1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretai
 static void hook_AFStart2(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id a, __unsafe_unretained id b) {
     CountHook(self, _cmd);
     if (!HandleAFStartSpeech(self, gCanStop && gCanCancel)) {
-        AirVoiceDynSlot *slot = FindDynSlot(_cmd, 9, 9);
+        AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 9, 9);
         if (slot && slot->orig) ((void (*)(id, SEL, id, id))slot->orig)(self, _cmd, a, b);
         return;
     }
@@ -198,7 +215,7 @@ static void hook_AFStart2(__unsafe_unretained id self, SEL _cmd, __unsafe_unreta
 static void hook_AFStart3(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id a, __unsafe_unretained id b, __unsafe_unretained id c) {
     CountHook(self, _cmd);
     if (!HandleAFStartSpeech(self, gCanStop && gCanCancel)) {
-        AirVoiceDynSlot *slot = FindDynSlot(_cmd, 9, 9);
+        AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 9, 9);
         if (slot && slot->orig) ((void (*)(id, SEL, id, id, id))slot->orig)(self, _cmd, a, b, c);
         return;
     }
@@ -209,33 +226,34 @@ static void InstallAssistantServicesHooks(void);
 static void hook_DictEntryVoid(__unsafe_unretained id self, SEL _cmd) {
     CountHook(self, _cmd);
     InstallAssistantServicesHooks();
-    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 10, 10);
+    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 10, 10);
     if (slot && slot->orig) ((void (*)(id, SEL))slot->orig)(self, _cmd);
 }
 
 static void hook_DictEntry1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id arg) {
     CountHook(self, _cmd);
     InstallAssistantServicesHooks();
-    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 10, 10);
+    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 10, 10);
     if (slot && slot->orig) ((void (*)(id, SEL, id))slot->orig)(self, _cmd, arg);
 }
 
 static void hook_SBLaunch1(__unsafe_unretained id self, SEL _cmd, int loc) {
     CountHook(self, _cmd);
     if (IsTargetIcon(self)) { ToggleInPlace(); return; }
-    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 11, 11);
+    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 11, 11);
     if (slot && slot->orig) ((void (*)(id, SEL, int))slot->orig)(self, _cmd, loc);
 }
 
 static void hook_SBLaunch2(__unsafe_unretained id self, SEL _cmd, int loc, __unsafe_unretained id ctx) {
     CountHook(self, _cmd);
     if (IsTargetIcon(self)) { ToggleInPlace(); return; }
-    AirVoiceDynSlot *slot = FindDynSlot(_cmd, 11, 11);
+    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 11, 11);
     if (slot && slot->orig) ((void (*)(id, SEL, int, id))slot->orig)(self, _cmd, loc, ctx);
 }
 
 __attribute__((noinline))
 static void ApplyHooks(Class cls, const AirVoiceHookSpec *specs, size_t count) {
+    if (!cls) return;
     for (size_t i = 0; i < count; i++) {
         const AirVoiceHookSpec *spec = &specs[i];
         SEL sel = sel_registerName(spec->selName);
@@ -243,9 +261,11 @@ static void ApplyHooks(Class cls, const AirVoiceHookSpec *specs, size_t count) {
         Method method = target ? class_getInstanceMethod(target, sel) : NULL;
         const char *types = method ? method_getTypeEncoding(method) : NULL;
         if (method && method_getImplementation(method) == spec->hook) continue;
-        if (FindDynSlot(sel, spec->tag, spec->tag)) continue;
+        if (FindDynSlotForTarget(target, sel, spec->tag, spec->tag)) continue;
         BOOL valid = method && types;
-        if (valid && spec->tag >= 6 && spec->tag <= 10) {
+        if (valid && spec->hook == (IMP)AirVoiceBadge)
+            valid = types[0] == '@' && method_getNumberOfArguments(method) == 2;
+        if (valid && (spec->tag >= 6 && spec->tag <= 10)) {
             valid = types[0] == 'v';
             for (unsigned k = 2; k < method_getNumberOfArguments(method); ++k) {
                 char type[8] = {0};
@@ -253,9 +273,14 @@ static void ApplyHooks(Class cls, const AirVoiceHookSpec *specs, size_t count) {
                 if (type[0] != '@') valid = NO;
             }
         }
-        if (valid && spec->tag >= 3 && spec->tag <= 5) valid = types[0] == 'f';
-        if (!valid || gDynSlotCount >= sizeof(gDynSlots)/sizeof(*gDynSlots)) {
+        if (valid && (spec->tag >= 3 && spec->tag <= 5))
+            valid = types[0] == 'f';
+        if (!valid) {
             NSLog(@"[AVT] skip %s %s %s", class_getName(cls), spec->selName, types ?: "missing");
+            continue;
+        }
+        if (gDynSlotCount >= sizeof(gDynSlots) / sizeof(*gDynSlots)) {
+            NSLog(@"[AVT] ovf:%s", spec->selName);
             continue;
         }
         AirVoiceDynSlot *slot = &gDynSlots[gDynSlotCount];
@@ -301,11 +326,12 @@ static void InstallAssistantServicesHooks(void) {
     Class cls = NSClassFromString(@"AFDictationConnection");
     if (!cls) {
         static void *framework;
-        if (!framework) framework = dlopen("/System/Library/PrivateFrameworks/AssistantServices.framework/AssistantServices", RTLD_LAZY);
+        static char kAsstPath[] = "/System/Library/PrivateFrameworks/AssistantServices.framework/AssistantServices";
+        if (!framework) framework = dlopen(kAsstPath, RTLD_LAZY);
         if (!framework) NSLog(@"[AVT] dlopen %s", dlerror());
         cls = NSClassFromString(@"AFDictationConnection");
     }
-    ApplyHooks(NSClassFromString(@"AFPreferences"), kAFPrefHooks, 1);
+    ApplyHooks(NSClassFromString(@"AFPreferences"), kAFPrefHooks, sizeof(kAFPrefHooks) / sizeof(*kAFPrefHooks));
     ApplyHooks(cls, kAFConnHooks, sizeof(kAFConnHooks) / sizeof(*kAFConnHooks));
     busy = NO;
 }
@@ -336,6 +362,7 @@ static const AirVoiceHookSpec kKbdHooks[] = {
 };
 
 static const AirVoiceHookSpec kAppIconHooks[] = {
+    { "badgeNumberOrString", (IMP)AirVoiceBadge, (IMP *)&originalBadge, 0 },
     { "launchFromLocation:", (IMP)hook_SBLaunch1, NULL, 11 },
     { "launchFromLocation:context:", (IMP)hook_SBLaunch2, NULL, 11 },
     { "generateIconImage:", (IMP)hook_SBApplicationIcon_generateIconImage, (IMP *)&orig_SBApplicationIcon_generateIconImage, 0 }
@@ -352,40 +379,43 @@ static void OnAppResignActiveCF(CFNotificationCenterRef center, void *observer, 
 
 __attribute__((constructor))
 static void AirVoiceTweakInit(void) {
+    static char kNLvl[] = APP_NOTIFY_LEVEL;
+    static char kNTgl[] = APP_NOTIFY_TOGGLE;
+    static char kNSt[] = APP_NOTIFY_STATE;
+    static char kNTwk[] = APP_NOTIFY_TWEAK;
+    static char kNLck[] = AIRVOICE_LOCKSTATE_NOTIFY;
     @autoreleasepool {
         NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier] ?: @"";
-        BOOL isSpringBoard = [bundleId isEqualToString:@"com.apple.springboard"];
+        gIsSpringBoard = [bundleId isEqualToString:@"com.apple.springboard"];
 
-        notify_register_check(APP_NOTIFY_LEVEL, &gLevelToken);
-        notify_register_check(APP_NOTIFY_TOGGLE, &gToggleToken);
-        notify_register_check(APP_NOTIFY_STATE, &gStateSyncToken);
+        notify_register_check(kNLvl, &gLevelToken);
+        notify_register_check(kNTgl, &gToggleToken);
+        notify_register_check(kNSt, &gStateSyncToken);
 
-        if (isSpringBoard) {
-            if (notify_register_check(APP_NOTIFY_TWEAK, &gTweakActiveToken) == NOTIFY_STATUS_OK) {
+        if (gIsSpringBoard) {
+            if (notify_register_check(kNTwk, &gTweakActiveToken) == NOTIFY_STATUS_OK) {
                 notify_set_state(gTweakActiveToken, 1);
-                notify_post(APP_NOTIFY_TWEAK);
+                notify_post(kNTwk);
             }
             uint64_t initial = ReadDiskState() ? 1 : 0;
             SyncNotifyStates(initial);
 
-            notify_register_dispatch(APP_NOTIFY_STATE, &gStateWatchToken, dispatch_get_main_queue(), ^(int token) {
-                (void)token;
-                RefreshSpringBoardIcon();
-            });
-            notify_register_dispatch(AIRVOICE_LOCKSTATE_NOTIFY, &gLockWatchToken, AirVoiceNetQueue(), ^(int token) {
+            notify_register_dispatch(kNLck, &gLockWatchToken, dispatch_get_main_queue(), ^(int token) {
                 uint64_t locked = 0;
                 if (notify_get_state(token, &locked) == NOTIFY_STATUS_OK && locked != 0) {
-                    SendLoopbackPost("/cancel", 600, NO, nil);
+                    dispatch_async(AirVoiceNetQueue(), ^{
+                        SendLoopbackPost("/cancel", 600, NO, nil);
+                    });
                 }
             });
 
             ApplyHooks(NSClassFromString(@"SBApplicationIcon"), kAppIconHooks, sizeof(kAppIconHooks) / sizeof(kAppIconHooks[0]));
             ApplyHooks(NSClassFromString(@"SBIconController"), kIconCtrlHooks, 1);
-        } else if (![bundleId isEqualToString:@APP_BUNDLE_ID]) {
-            notify_register_dispatch(APP_NOTIFY_STATE, &gStateWatchToken, dispatch_get_main_queue(), ^(int token) {
-                (void)token;
-                if (!IsAirVoiceEnabled()) CancelBackgroundRecordingOnly();
+            dispatch_async(dispatch_get_main_queue(), ^{
+                InstallAssistantServicesHooks();
+                RefreshSpringBoardIcon();
             });
+        } else if (![bundleId isEqualToString:@APP_BUNDLE_ID]) {
             CFNotificationCenterAddObserver(
                 CFNotificationCenterGetLocalCenter(), NULL, OnAppResignActiveCF,
                 (__bridge CFStringRef)UIApplicationWillResignActiveNotification, NULL,
@@ -393,6 +423,11 @@ static void AirVoiceTweakInit(void) {
         }
 
         if (![bundleId isEqualToString:@APP_BUNDLE_ID]) {
+            notify_register_dispatch(kNSt, &gStateWatchToken, dispatch_get_main_queue(), ^(int token) {
+                (void)token;
+                if (gIsSpringBoard) RefreshSpringBoardIcon();
+                if (!IsAirVoiceEnabled() && !gIsSpringBoard) CancelBackgroundRecordingOnly();
+            });
             ApplyHooks(NSClassFromString(@"UIDictationController"), kDictHooks, sizeof(kDictHooks) / sizeof(kDictHooks[0]));
             ApplyHooks(NSClassFromString(@"UIKeyboardImpl"), kKbdHooks, sizeof(kKbdHooks) / sizeof(kKbdHooks[0]));
         }

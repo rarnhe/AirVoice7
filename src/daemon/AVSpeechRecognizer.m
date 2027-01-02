@@ -42,10 +42,6 @@ NSDictionary *Post(AirVoiceTlsRequest *request, NSString *key, NSInteger timeout
     NSString *text = Trim(Replace(Replace(Trim(result[@"text"]), @"<\\|[^|>]+\\|>", @""), @"\\s+", @" "));
     if (!text.length) return @{@"status":@"error", @"error":Trim(result[@"failure"]).length ?
         Trim(result[@"failure"]) : @"No usable speech"};
-    NSDictionary *plain = @{@"status":@"ok", @"mode":@"dictation", @"text":text};
-    NSString *prompt = Prompt(text, config);
-    if (!prompt.length || self.cancelled) return plain;
-
-    return AVAssist(config, prompt, key, [NSURL URLWithString:asr.url], timeout, plain);
+    return @{@"status":@"ok", @"mode":@"dictation", @"text":text};
 }
 @end

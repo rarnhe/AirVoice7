@@ -23,6 +23,7 @@ static id Input(id keyboard) {
 }
 static __weak id gKeyboard;
 static uint64_t gDictationEpoch = 0;
+
 __attribute__((noinline))
 BOOL IsRecordingActive(void) {
     return IsAirVoiceEnabled() && gDictationState == AirVoiceTweakStateRecording;

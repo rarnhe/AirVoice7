@@ -80,8 +80,9 @@ BOOL SendLoopbackPost(const char *path, int timeoutMs, BOOL allowFallback, NSStr
             return SendPlistFallbackCommand(path + 1, timeoutMs, outText);
         }
     } else {
-        char req[112];
-        int reqLen = snprintf(req, sizeof(req), "POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", path);
+        char req[192];
+        int reqLen = snprintf(req, sizeof(req), "POST %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-AirVoice-Control: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", path, APP_DEFAULT_PORT);
+        if (reqLen <= 0 || (size_t)reqLen >= sizeof(req)) { close(fd); return NO; }
         ssize_t sn = send(fd, req, (size_t)reqLen, 0);
         char buf[8192];
         size_t len = 0;

@@ -10,10 +10,12 @@ dispatch_queue_t AirVoiceNetQueue(void) { return dispatch_get_main_queue(); }
 static int starts, stops;
 static BOOL waiting;
 BOOL SendLoopbackPost(const char *path, int ms, BOOL fallback, NSString **out) {
+    (void)ms;
+    (void)fallback;
     if (!strcmp(path, "/start")) ++starts;
     else if (!strcmp(path, "/stop")) {
         ++stops;
-        *out = @"你好";
+        if (out) *out = @"你好";
     } else abort(); // UIKit cleanup must not send /cancel.
     return YES;
 }

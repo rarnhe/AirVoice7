@@ -1,5 +1,6 @@
 #import "AVDictationSession.h"
 #import "AVSpeechRecognizer.h"
+#import "AVSpeechInternal.h"
 #import "AVAudioRecorder.h"
 #import "AVConstants.h"
 #import "AVSound.h"
@@ -16,13 +17,15 @@ static NSDictionary *Failure(NSString *message) {
     BOOL _recording;
     AVSpeechRecognizer *_active;
     AVReply _pending;
+    NSMutableArray *_pendingNetJobs;
 }
 
 - (instancetype)initWithQueue:(dispatch_queue_t)queue {
     if ((self = [super init])) {
         _control = queue;
         _network = [NSOperationQueue new];
-        _network.maxConcurrentOperationCount = 2;
+        _network.maxConcurrentOperationCount = 4;
+        _pendingNetJobs = [NSMutableArray array];
     }
     return self;
 }
@@ -38,6 +41,9 @@ static NSDictionary *Failure(NSString *message) {
     if (_starting || !_enabled) AVStopCue();
     _starting = NO;
     _active.cancelled = YES;
+    for (AVSpeechRecognizer *j in _pendingNetJobs) j.cancelled = YES;
+    [_pendingNetJobs removeAllObjects];
+    [_network cancelAllOperations];
     if (_recording) [[AV7AudioRecorder sharedRecorder] cancelRecording];
     _recording = NO;
     [self finish:Failure(@"Cancelled")];
@@ -63,7 +69,7 @@ static NSDictionary *Failure(NSString *message) {
     if (!_enabled) return reply(Failure(@"AirVoice7 is OFF"));
     NSError *error = nil;
     if ([command isEqual:@"start"]) {
-        if (_active || _network.operationCount >= 2) return reply(Failure(@"Busy"));
+        if (_active || _pendingNetJobs.count >= 2) return reply(Failure(@"Busy"));
         AVSpeechRecognizer *token = [AVSpeechRecognizer new];
         _active = token;
         _starting = YES;
@@ -93,7 +99,10 @@ static NSDictionary *Failure(NSString *message) {
     _pending = [reply copy];
     if (wav.length <= 44) return [self finish:Failure(error.localizedDescription)];
 
+    [_pendingNetJobs addObject:job];
+
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 32 * NSEC_PER_SEC), _control, ^{
+        [self->_pendingNetJobs removeObject:job];
         if (self->_active == job) {
             job.cancelled = YES;
             [self finish:Failure(@"Recognition timed out")];
@@ -102,10 +111,11 @@ static NSDictionary *Failure(NSString *message) {
     [_network addOperationWithBlock:^{
         if (job.cancelled) return;
         NSData *data = [NSData dataWithContentsOfFile:@APP_CONFIG_FILE];
-        id cfg = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        id cfg = AVParseConfigJsonData(data);
         NSDictionary *result = [cfg isKindOfClass:NSDictionary.class] ?
             [job recognize:wav config:cfg] : Failure(@"Invalid config.json");
         dispatch_async(self->_control, ^{
+            [self->_pendingNetJobs removeObject:job];
             if (self->_active == job) [self finish:result];
         });
     }];
