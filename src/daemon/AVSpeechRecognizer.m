@@ -25,10 +25,6 @@ NSDictionary *Post(AirVoiceTlsRequest *request, NSString *key, NSInteger timeout
 
 @implementation AVSpeechRecognizer
 - (NSDictionary *)recognize:(NSData *)wav config:(NSDictionary *)config {
-    return [self recognize:wav config:config siri:NO history:nil];
-}
-
-- (NSDictionary *)recognize:(NSData *)wav config:(NSDictionary *)config siri:(BOOL)siri history:(NSArray *)history {
     id limit = config[@"timeoutMs"] ?: config[@"timeout_ms"];
     NSInteger timeout = [limit isKindOfClass:NSNumber.class] ? [limit integerValue] : 0;
     timeout = timeout > 0 ? MIN(timeout, 15000) : 15000;
@@ -46,11 +42,6 @@ NSDictionary *Post(AirVoiceTlsRequest *request, NSString *key, NSInteger timeout
     NSString *text = Trim(Replace(Replace(Trim(result[@"text"]), @"<\\|[^|>]+\\|>", @""), @"\\s+", @" "));
     if (!text.length) return @{@"status":@"error", @"error":Trim(result[@"failure"]).length ?
         Trim(result[@"failure"]) : @"No usable speech"};
-    if (!siri || self.cancelled) {
-        return @{@"status":@"ok", @"mode":@"dictation", @"text":text};
-    }
-
-    NSDictionary *siriFallback = @{@"status":@"ok", @"mode":@"siri", @"rawText":text, @"text":text, @"continueListening":@YES};
-    return AVAssist(config, text, history, key, [NSURL URLWithString:asr.url], timeout, siriFallback);
+    return @{@"status":@"ok", @"mode":@"dictation", @"text":text};
 }
 @end

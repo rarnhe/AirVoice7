@@ -12,18 +12,13 @@
 #include <unistd.h>
 #import "AVHooks.h"
 #define AIRVOICE_LOCKSTATE_NOTIFY "com.apple.springboard.lockstate"
-#ifndef APP_NOTIFY_SIRI_ENDPOINT
-#define APP_NOTIFY_SIRI_ENDPOINT "com.local.airvoice7.siri.endpoint"
-#endif
 
 static int gToggleToken = NOTIFY_TOKEN_INVALID;
 static int gStateSyncToken = NOTIFY_TOKEN_INVALID;
 static int gTweakActiveToken = NOTIFY_TOKEN_INVALID;
 static int gStateWatchToken = NOTIFY_TOKEN_INVALID;
 static int gLockWatchToken = NOTIFY_TOKEN_INVALID;
-static int gSiriEndpointToken = NOTIFY_TOKEN_INVALID;
 static BOOL gIsSpringBoard = NO;
-static BOOL gIsSiriProcess = NO;
 
 static BOOL gCanStop, gCanCancel;
 static int gLevelToken = NOTIFY_TOKEN_INVALID;
@@ -180,10 +175,9 @@ static BOOL hook_Bool1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretaine
 
 static float hook_AudioLevel0(__unsafe_unretained id self, SEL _cmd) {
     CountHook(self, _cmd);
-    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 3, 14);
-    BOOL isSiri = (slot && slot->tag >= 13);
-    if (isSiri ? IsSiriRecordingActive() : IsRecordingActive()) {
-        return ReadLevel(isSiri ? (unsigned)(slot->tag - 10) : (slot ? slot->tag : 5));
+    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 3, 5);
+    if (IsRecordingActive()) {
+        return ReadLevel(slot ? slot->tag : 5);
     }
     return (slot && slot->orig) ? ((float (*)(id, SEL))slot->orig)(self, _cmd) : 0.0f;
 }
@@ -227,43 +221,6 @@ static void hook_AFStart3(__unsafe_unretained id self, SEL _cmd, __unsafe_unreta
     }
 }
 
-static void hook_AFSiriStart1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id arg) {
-    CountHook(self, _cmd);
-    if (!IsAirVoiceEnabled()) {
-        AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 15, 15);
-        if (slot && slot->orig) ((void (*)(id, SEL, id))slot->orig)(self, _cmd, arg);
-        return;
-    }
-    HandleAFSiriStartSpeech(self);
-}
-
-static void hook_AFSiriVoid0(__unsafe_unretained id self, SEL _cmd) {
-    CountHook(self, _cmd);
-    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 16, 19);
-    uint8_t tag = slot ? slot->tag : 0;
-    if (tag == 19) {
-        HandleAFSiriCancelOrReset(self);
-        if (slot && slot->orig) ((void (*)(id, SEL))slot->orig)(self, _cmd);
-        return;
-    }
-    if (IsAirVoiceEnabled() || IsSiriSessionActive()) {
-        if (tag == 17) HandleAFSiriStopSpeech(self);
-        else if (tag == 18) HandleAFSiriCancelOrReset(self);
-        return;
-    }
-    if (slot && slot->orig) ((void (*)(id, SEL))slot->orig)(self, _cmd);
-}
-
-static void hook_AFSiriVoid1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id arg) {
-    CountHook(self, _cmd);
-    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 17, 17);
-    if (IsAirVoiceEnabled() || IsSiriSessionActive()) {
-        HandleAFSiriStopSpeech(self);
-        return;
-    }
-    if (slot && slot->orig) ((void (*)(id, SEL, id))slot->orig)(self, _cmd, arg);
-}
-
 static void InstallAssistantServicesHooks(void);
 
 static void hook_DictEntryVoid(__unsafe_unretained id self, SEL _cmd) {
@@ -278,52 +235,6 @@ static void hook_DictEntry1(__unsafe_unretained id self, SEL _cmd, __unsafe_unre
     InstallAssistantServicesHooks();
     AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 10, 10);
     if (slot && slot->orig) ((void (*)(id, SEL, id))slot->orig)(self, _cmd, arg);
-}
-
-static void hook_SiriEntryVoid0(__unsafe_unretained id self, SEL _cmd) {
-    CountHook(self, _cmd);
-    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 12, 12);
-    if (slot && slot->orig) ((void (*)(id, SEL))slot->orig)(self, _cmd);
-    InstallAssistantServicesHooks();
-}
-
-static BOOL hook_SiriEntryBool0(__unsafe_unretained id self, SEL _cmd) {
-    CountHook(self, _cmd);
-    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 12, 12);
-    BOOL ret = (slot && slot->orig) ? ((BOOL (*)(id, SEL))slot->orig)(self, _cmd) : NO;
-    InstallAssistantServicesHooks();
-    return ret;
-}
-
-static void hook_SiriEntryObj1(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id arg) {
-    CountHook(self, _cmd);
-    InstallAssistantServicesHooks();
-    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 12, 12);
-    if (slot && slot->orig) ((void (*)(id, SEL, id))slot->orig)(self, _cmd, arg);
-}
-
-static void hook_SiriButtonUp1(__unsafe_unretained id self, SEL _cmd, int source) {
-    CountHook(self, _cmd);
-    InstallAssistantServicesHooks();
-    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 12, 12);
-    if (slot && slot->orig) ((void (*)(id, SEL, int))slot->orig)(self, _cmd, source);
-    InstallAssistantServicesHooks();
-}
-
-static BOOL hook_SiriButtonDown2(__unsafe_unretained id self, SEL _cmd, int source, int event) {
-    CountHook(self, _cmd);
-    InstallAssistantServicesHooks();
-    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 12, 12);
-    BOOL ret = (slot && slot->orig) ? ((BOOL (*)(id, SEL, int, int))slot->orig)(self, _cmd, source, event) : NO;
-    InstallAssistantServicesHooks();
-    return ret;
-}
-
-static BOOL hook_SiriRecordingBool0(__unsafe_unretained id self, SEL _cmd) {
-    CountHook(self, _cmd);
-    if (IsSiriRecordingActive()) return YES;
-    AirVoiceDynSlot *slot = FindDynSlot(self, _cmd, 20, 20);
-    return (slot && slot->orig) ? ((BOOL (*)(id, SEL))slot->orig)(self, _cmd) : NO;
 }
 
 static void hook_SBLaunch1(__unsafe_unretained id self, SEL _cmd, int loc) {
@@ -354,7 +265,7 @@ static void ApplyHooks(Class cls, const AirVoiceHookSpec *specs, size_t count) {
         BOOL valid = method && types;
         if (valid && spec->hook == (IMP)AirVoiceBadge)
             valid = types[0] == '@' && method_getNumberOfArguments(method) == 2;
-        if (valid && ((spec->tag >= 6 && spec->tag <= 10) || (spec->tag >= 15 && spec->tag <= 19))) {
+        if (valid && (spec->tag >= 6 && spec->tag <= 10)) {
             valid = types[0] == 'v';
             for (unsigned k = 2; k < method_getNumberOfArguments(method); ++k) {
                 char type[8] = {0};
@@ -362,7 +273,7 @@ static void ApplyHooks(Class cls, const AirVoiceHookSpec *specs, size_t count) {
                 if (type[0] != '@') valid = NO;
             }
         }
-        if (valid && ((spec->tag >= 3 && spec->tag <= 5) || spec->tag == 13 || spec->tag == 14))
+        if (valid && (spec->tag >= 3 && spec->tag <= 5))
             valid = types[0] == 'f';
         if (!valid) {
             NSLog(@"[AVT] skip %s %s %s", class_getName(cls), spec->selName, types ?: "missing");
@@ -389,8 +300,7 @@ static void ApplyHooks(Class cls, const AirVoiceHookSpec *specs, size_t count) {
 }
 
 static const AirVoiceHookSpec kAFPrefHooks[] = {
-    { "dictationIsEnabled", (IMP)hook_Bool0, NULL, 0 },
-    { "assistantIsEnabled", (IMP)hook_Bool0, NULL, 0 }
+    { "dictationIsEnabled", (IMP)hook_Bool0, NULL, 0 }
 };
 
 static const AirVoiceHookSpec kAFConnHooks[] = {
@@ -408,64 +318,21 @@ static const AirVoiceHookSpec kAFConnHooks[] = {
     { "preheatWithRecordDeviceIdentifier:", (IMP)hook_AFVoid1, NULL, 6 }
 };
 
-static const AirVoiceHookSpec kAFSiriConnHooks[] = {
-    { "startSpeechRequestWithOptions:", (IMP)hook_AFSiriStart1, NULL, 15 },
-    { "startSpeechRequestWithSpeechFileAtURL:", (IMP)hook_AFSiriStart1, NULL, 15 },
-    { "stopSpeech", (IMP)hook_AFSiriVoid0, NULL, 17 },
-    { "stopSpeechWithOptions:", (IMP)hook_AFSiriVoid1, NULL, 17 },
-    { "cancelSpeech", (IMP)hook_AFSiriVoid0, NULL, 18 },
-    { "cancelRequest", (IMP)hook_AFSiriVoid0, NULL, 18 },
-    { "endSession", (IMP)hook_AFSiriVoid0, NULL, 19 },
-    { "clearContext", (IMP)hook_AFSiriVoid0, NULL, 19 },
-    { "assistantIsSupported", (IMP)hook_Bool0, NULL, 1 },
-    { "isAvailable", (IMP)hook_Bool0, NULL, 1 },
-    { "isReadyForLanguageCode:", (IMP)hook_Bool1, NULL, 1 },
-    { "isRecording", (IMP)hook_SiriRecordingBool0, NULL, 20 },
-    { "averagePower", (IMP)hook_AudioLevel0, NULL, 13 },
-    { "peakPower", (IMP)hook_AudioLevel0, NULL, 14 },
-    { "preheat", (IMP)hook_AFSiriVoid0, NULL, 16 }
-};
-
-static const AirVoiceHookSpec kSBAssistantHooks[] = {
-    { "activateIgnoringTouches", (IMP)hook_SiriEntryBool0, NULL, 12 },
-    { "handleSiriButtonDownEventFromSource:activationEvent:", (IMP)hook_SiriButtonDown2, NULL, 12 },
-    { "handleSiriButtonUpEventFromSource:", (IMP)hook_SiriButtonUp1, NULL, 12 },
-    { "_loadPlugin", (IMP)hook_SiriEntryVoid0, NULL, 12 },
-    { "supportedAndEnabled", (IMP)hook_Bool0, NULL, 1 }
-};
-
-static const AirVoiceHookSpec kAFUISiriSessionHooks[] = {
-    { "startRequestWithOptions:", (IMP)hook_SiriEntryObj1, NULL, 12 },
-    { "cancelSpeechRequest", (IMP)hook_SiriEntryVoid0, NULL, 12 },
-    { "end", (IMP)hook_SiriEntryVoid0, NULL, 12 },
-    { "isSiriAvailable", (IMP)hook_Bool0, NULL, 1 },
-    { "recordingPowerLevel", (IMP)hook_AudioLevel0, NULL, 13 }
-};
-
 __attribute__((noinline))
 static void InstallAssistantServicesHooks(void) {
     static BOOL busy;
     if (busy || ![NSThread isMainThread]) return;
     busy = YES;
     Class cls = NSClassFromString(@"AFDictationConnection");
-    Class siriCls = NSClassFromString(@"AFConnection");
-    if (!cls || !siriCls) {
+    if (!cls) {
         static void *framework;
         static char kAsstPath[] = "/System/Library/PrivateFrameworks/AssistantServices.framework/AssistantServices";
         if (!framework) framework = dlopen(kAsstPath, RTLD_LAZY);
         if (!framework) NSLog(@"[AVT] dlopen %s", dlerror());
         cls = NSClassFromString(@"AFDictationConnection");
-        siriCls = NSClassFromString(@"AFConnection");
     }
     ApplyHooks(NSClassFromString(@"AFPreferences"), kAFPrefHooks, sizeof(kAFPrefHooks) / sizeof(*kAFPrefHooks));
     ApplyHooks(cls, kAFConnHooks, sizeof(kAFConnHooks) / sizeof(*kAFConnHooks));
-    if (gIsSiriProcess) {
-        ApplyHooks(siriCls, kAFSiriConnHooks, sizeof(kAFSiriConnHooks) / sizeof(*kAFSiriConnHooks));
-        Class siriSessionCls = NSClassFromString(@"AFUISiriSession");
-        if (siriSessionCls) {
-            ApplyHooks(siriSessionCls, kAFUISiriSessionHooks, sizeof(kAFUISiriSessionHooks) / sizeof(*kAFUISiriSessionHooks));
-        }
-    }
     busy = NO;
 }
 
@@ -516,14 +383,10 @@ static void AirVoiceTweakInit(void) {
     static char kNTgl[] = APP_NOTIFY_TOGGLE;
     static char kNSt[] = APP_NOTIFY_STATE;
     static char kNTwk[] = APP_NOTIFY_TWEAK;
-    static char kNSE[] = APP_NOTIFY_SIRI_ENDPOINT;
     static char kNLck[] = AIRVOICE_LOCKSTATE_NOTIFY;
     @autoreleasepool {
         NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier] ?: @"";
         gIsSpringBoard = [bundleId isEqualToString:@"com.apple.springboard"];
-        gIsSiriProcess = gIsSpringBoard ||
-            [bundleId isEqualToString:@"com.apple.SiriViewService"] ||
-            [[bundleId lowercaseString] hasPrefix:@"com.apple.siri"];
 
         notify_register_check(kNLvl, &gLevelToken);
         notify_register_check(kNTgl, &gToggleToken);
@@ -537,9 +400,21 @@ static void AirVoiceTweakInit(void) {
             uint64_t initial = ReadDiskState() ? 1 : 0;
             SyncNotifyStates(initial);
 
+            notify_register_dispatch(kNLck, &gLockWatchToken, dispatch_get_main_queue(), ^(int token) {
+                uint64_t locked = 0;
+                if (notify_get_state(token, &locked) == NOTIFY_STATUS_OK && locked != 0) {
+                    dispatch_async(AirVoiceNetQueue(), ^{
+                        SendLoopbackPost("/cancel", 600, NO, nil);
+                    });
+                }
+            });
+
             ApplyHooks(NSClassFromString(@"SBApplicationIcon"), kAppIconHooks, sizeof(kAppIconHooks) / sizeof(kAppIconHooks[0]));
             ApplyHooks(NSClassFromString(@"SBIconController"), kIconCtrlHooks, 1);
-            ApplyHooks(NSClassFromString(@"SBAssistantController"), kSBAssistantHooks, sizeof(kSBAssistantHooks) / sizeof(kSBAssistantHooks[0]));
+            dispatch_async(dispatch_get_main_queue(), ^{
+                InstallAssistantServicesHooks();
+                RefreshSpringBoardIcon();
+            });
         } else if (![bundleId isEqualToString:@APP_BUNDLE_ID]) {
             CFNotificationCenterAddObserver(
                 CFNotificationCenterGetLocalCenter(), NULL, OnAppResignActiveCF,
@@ -551,40 +426,10 @@ static void AirVoiceTweakInit(void) {
             notify_register_dispatch(kNSt, &gStateWatchToken, dispatch_get_main_queue(), ^(int token) {
                 (void)token;
                 if (gIsSpringBoard) RefreshSpringBoardIcon();
-                if (!IsAirVoiceEnabled()) {
-                    if (!gIsSpringBoard) CancelBackgroundRecordingOnly();
-                    if (gIsSiriProcess) CancelSiriSessionIfActive();
-                }
+                if (!IsAirVoiceEnabled() && !gIsSpringBoard) CancelBackgroundRecordingOnly();
             });
             ApplyHooks(NSClassFromString(@"UIDictationController"), kDictHooks, sizeof(kDictHooks) / sizeof(kDictHooks[0]));
             ApplyHooks(NSClassFromString(@"UIKeyboardImpl"), kKbdHooks, sizeof(kKbdHooks) / sizeof(kKbdHooks[0]));
-        }
-
-        if (gIsSiriProcess) {
-            notify_register_dispatch(kNSE, &gSiriEndpointToken, dispatch_get_main_queue(), ^(int token) {
-                (void)token;
-                HandleAFSiriAutoEndpoint();
-            });
-            notify_register_dispatch(kNLck, &gLockWatchToken, dispatch_get_main_queue(), ^(int token) {
-                uint64_t locked = 0;
-                if (notify_get_state(token, &locked) == NOTIFY_STATUS_OK && locked != 0) {
-                    if (IsSiriSessionActive()) {
-                        CancelSiriSessionIfActive();
-                    } else if (gIsSpringBoard) {
-                        dispatch_async(AirVoiceNetQueue(), ^{
-                            SendLoopbackPost("/cancel", 600, NO, nil);
-                        });
-                    }
-                }
-            });
-            Class siriSessionCls = NSClassFromString(@"AFUISiriSession");
-            if (siriSessionCls) {
-                ApplyHooks(siriSessionCls, kAFUISiriSessionHooks, sizeof(kAFUISiriSessionHooks) / sizeof(kAFUISiriSessionHooks[0]));
-            }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                InstallAssistantServicesHooks();
-                if (gIsSpringBoard) RefreshSpringBoardIcon();
-            });
         }
     }
 }

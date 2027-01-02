@@ -5,8 +5,6 @@
 #import "AVHTTPClient.h"
 #include <assert.h>
 #import "AVSound.h"
-#import "AVConstants.h"
-#include <notify.h>
 
 static BOOL holdCue, capturing, shortAudio;
 static int begins, ends, starts, stoppedCues;
@@ -59,22 +57,16 @@ static NSArray *lastLlmMessages;
 }
 @end
 
-static dispatch_block_t mockEndpointHandler;
-static dispatch_queue_t mockEndpointQueue;
-
 @implementation AV7AudioRecorder
 + (instancetype)sharedRecorder { return [self new]; }
 - (BOOL)prepareAudioSession:(NSError **)error { return YES; }
 - (void)releaseIdleAudioSession {}
-- (BOOL)startRecording:(NSError **)error { assert(!capturing); starts++; capturing = YES; mockEndpointHandler = nil; mockEndpointQueue = nil; return YES; }
-- (void)setEndpointHandler:(dispatch_block_t)handler queue:(dispatch_queue_t)queue { mockEndpointHandler = [handler copy]; mockEndpointQueue = queue; }
-- (void)cancelRecording { capturing = NO; mockEndpointHandler = nil; mockEndpointQueue = nil; }
+- (BOOL)startRecording:(NSError **)error { assert(!capturing); starts++; capturing = YES; return YES; }
+- (void)cancelRecording { capturing = NO; }
 - (BOOL)isRecording { return NO; }
 - (NSData *)stopRecordingWithDurationMs:(NSUInteger *)duration error:(NSError **)error {
     assert(capturing);
     capturing = NO;
-    mockEndpointHandler = nil;
-    mockEndpointQueue = nil;
     if (shortAudio) return nil;
     return [NSMutableData dataWithLength:128];
 }
@@ -106,7 +98,7 @@ int main(void) {
         NSDictionary *cfg = @{@"asr_api_key":@" Bearer test "};
         NSData *wav = [NSData data];
 
-        // Keyboard dictation (siri:NO): pure ASR, no LLM even with former wake prefixes
+        // Keyboard dictation: pure ASR, no LLM even with former wake prefixes
         input = @"{\"text\":\"<|zh|>  正常  听写\"}";
         NSDictionary *r1 = [speech recognize:wav config:cfg];
         assert([r1[@"mode"] isEqual:@"dictation"]);
@@ -119,17 +111,16 @@ int main(void) {
         assert([r2[@"text"] isEqual:@"翻译成英文，你好"]);
         assert(calls == 2); // Only 1 ASR call, 0 LLM calls
 
-        // Siri mode with empty cross-domain llmApiKey: must NOT send unauthenticated LLM request
-        NSDictionary *rNoKey = [speech recognize:wav config:cfg siri:YES history:nil];
+        // Assistant with empty cross-domain llmApiKey: must NOT send unauthenticated LLM request
+        NSURL *asrUrl = [NSURL URLWithString:@"https://api.siliconflow.cn/v1/audio/transcriptions"];
+        NSDictionary *plain = @{@"status":@"ok", @"mode":@"assistant", @"text":@"翻译成英文，你好"};
+        NSDictionary *rNoKey = AVAssist(cfg, @"翻译成英文，你好", nil, @"Bearer test", asrUrl, 15000, plain);
         assert([rNoKey[@"status"] isEqual:@"ok"]);
-        assert([rNoKey[@"mode"] isEqual:@"siri"]);
-        assert([rNoKey[@"rawText"] isEqual:@"翻译成英文，你好"]);
         assert([rNoKey[@"text"] isEqual:@"翻译成英文，你好"]);
-        assert([rNoKey[@"continueListening"] isEqual:@YES]);
-        assert(calls == 3);
+        assert(calls == 2);
 
-        // Siri mode with DeepSeek base URL + default deepseek-flash + multi-turn history
-        NSDictionary *siriCfg = @{
+        // Assistant with DeepSeek base URL + default deepseek-flash + multi-turn history
+        NSDictionary *llmCfg = @{
             @"asr_api_key":@" Bearer test ",
             @"llmUrl":@"https://api.deepseek.com",
             @"llmApiKey":@" Bearer ds-key "
@@ -138,12 +129,9 @@ int main(void) {
             @{@"role":@"user", @"content":@"上一句"},
             @{@"role":@"assistant", @"content":@"上一答"}
         ];
-        NSDictionary *rSiri = [speech recognize:wav config:siriCfg siri:YES history:history];
-        assert([rSiri[@"status"] isEqual:@"ok"]);
-        assert([rSiri[@"mode"] isEqual:@"siri"]);
-        assert([rSiri[@"rawText"] isEqual:@"翻译成英文，你好"]);
-        assert([rSiri[@"text"] isEqual:@"Hello"]);
-        assert([rSiri[@"continueListening"] isEqual:@YES]);
+        NSDictionary *rAssist = AVAssist(llmCfg, @"翻译成英文，你好", history, @"Bearer test", asrUrl, 15000, plain);
+        assert([rAssist[@"status"] isEqual:@"ok"]);
+        assert([rAssist[@"text"] isEqual:@"Hello"]);
         assert([lastLlmUrl isEqual:@"https://api.deepseek.com/chat/completions"]);
         assert([lastLlmModel isEqual:@"deepseek-flash"]);
         assert([lastLlmAuth isEqual:@"Bearer ds-key"]);
@@ -151,7 +139,7 @@ int main(void) {
         assert([lastLlmMessages[1][@"content"] isEqual:@"上一句"]);
         assert([lastLlmMessages[2][@"content"] isEqual:@"上一答"]);
         assert([lastLlmMessages[3][@"content"] isEqual:@"翻译成英文，你好"]);
-        assert(calls == 5);
+        assert(calls == 3);
 
         // Same-domain asrApiKey reuse & /v1/ -> /v1/chat/completions normalization
         NSDictionary *sfCfg = @{
@@ -159,11 +147,11 @@ int main(void) {
             @"asrApiKey":@" Bearer test ",
             @"llmUrl":@"https://api.siliconflow.cn/v1/"
         };
-        NSDictionary *rSf = [speech recognize:wav config:sfCfg siri:YES history:nil];
+        NSDictionary *rSf = AVAssist(sfCfg, @"你好", nil, @"Bearer test", asrUrl, 15000, plain);
         assert([rSf[@"text"] isEqual:@"Hello"]);
         assert([lastLlmUrl isEqual:@"https://api.siliconflow.cn/v1/chat/completions"]);
         assert([lastLlmAuth isEqual:@"Bearer test"]);
-        assert(calls == 7);
+        assert(calls == 4);
 
         // Already ending with /chat/completions must not double-append
         NSDictionary *oaCfg = @{
@@ -171,26 +159,23 @@ int main(void) {
             @"llmUrl":@"https://api.openai.com/v1/chat/completions/",
             @"llmApiKey":@"sk-oa"
         };
-        [speech recognize:wav config:oaCfg siri:YES history:nil];
+        AVAssist(oaCfg, @"你好", nil, @"Bearer test", asrUrl, 15000, plain);
         assert([lastLlmUrl isEqual:@"https://api.openai.com/v1/chat/completions"]);
-        assert(calls == 9);
+        assert(calls == 5);
 
-        // Siri LLM failure graceful fallback
+        // LLM failure graceful fallback
         failAI = YES;
-        NSDictionary *rFail = [speech recognize:wav config:siriCfg siri:YES history:nil];
+        NSDictionary *rFail = AVAssist(llmCfg, @"翻译成英文，你好", nil, @"Bearer test", asrUrl, 15000, plain);
         assert([rFail[@"status"] isEqual:@"ok"]);
-        assert([rFail[@"mode"] isEqual:@"siri"]);
-        assert([rFail[@"rawText"] isEqual:@"翻译成英文，你好"]);
         assert([rFail[@"text"] isEqual:@"翻译成英文，你好"]);
-        assert([rFail[@"continueListening"] isEqual:@YES]);
         failAI = NO;
-        assert(calls == 11);
+        assert(calls == 6);
 
         input = @"{\"text\":null}";
         assert([[speech recognize:wav config:cfg][@"status"] isEqual:@"error"]);
         speech.cancelled = YES;
         [speech recognize:wav config:cfg];
-        assert(calls == 12);
+        assert(calls == 7);
 
         dispatch_queue_t q = dispatch_queue_create("test", DISPATCH_QUEUE_SERIAL);
         AVDictationSession *s = [[AVDictationSession alloc] initWithQueue:q];
@@ -198,7 +183,6 @@ int main(void) {
             Expect(s, @"start", @"error");
             [s setEnabled:YES];
             Expect(s, @"stop", @"error");
-            Expect(s, @"siri/stop", @"error");
             assert(!begins && !ends);
             holdCue = YES;
             __block int cancelled = 0;
@@ -234,64 +218,23 @@ int main(void) {
             Expect(s, @"cancel", @"cancelled");
             assert(replies == 1 && ends == 2 && !capturing);
 
-            // Siri session siri/stop + siri/reset cancellation & state reset
-            Expect(s, @"start", @"recording");
-            __block int siriReplies = 0;
-            [s command:@"siri/stop" reply:^(NSDictionary *r) {
-                assert([r[@"error"] isEqual:@"Cancelled"]);
-                siriReplies++;
-            }];
-            Expect(s, @"siri/reset", @"reset");
-            assert(siriReplies == 1 && ends == 3 && !capturing);
-
             Expect(s, @"start", @"recording");
             [s setEnabled:NO];
-            assert(!capturing && ends == 3 && starts == 4);
+            assert(!capturing && ends == 2 && starts == 3);
             Expect(s, @"start", @"error");
-            Expect(s, @"siri/reset", @"reset");
         });
 
-        // Async siri/stop completion check (handles missing/invalid config.json cleanly without deadlock)
+        // Async stop completion check (handles missing/invalid config.json cleanly without deadlock)
         dispatch_semaphore_t sem = dispatch_semaphore_create(0);
         dispatch_async(q, ^{
             [s setEnabled:YES];
             Expect(s, @"start", @"recording");
-            [s command:@"siri/stop" reply:^(NSDictionary *r) {
+            [s command:@"stop" reply:^(NSDictionary *r) {
                 assert([r[@"status"] isEqual:@"error"] || [r[@"status"] isEqual:@"ok"]);
                 dispatch_semaphore_signal(sem);
             }];
         });
         assert(dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
-
-        // siri/start VAD endpoint notification test + stale handler suppression after siri/reset
-        __block int endpointNotified = 0;
-        dispatch_semaphore_t epSem = dispatch_semaphore_create(0);
-        int epToken = NOTIFY_TOKEN_INVALID;
-        notify_register_dispatch(APP_NOTIFY_SIRI_ENDPOINT, &epToken,
-                                 dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^(int t) {
-            (void)t;
-            endpointNotified++;
-            dispatch_semaphore_signal(epSem);
-        });
-        dispatch_sync(q, ^{
-            Expect(s, @"siri/start", @"recording");
-            assert(mockEndpointHandler != nil);
-            assert(mockEndpointQueue == q);
-            dispatch_async(mockEndpointQueue, mockEndpointHandler);
-        });
-        assert(dispatch_semaphore_wait(epSem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
-        assert(endpointNotified == 1);
-
-        dispatch_sync(q, ^{
-            Expect(s, @"siri/reset", @"reset");
-            assert(mockEndpointHandler == nil);
-            Expect(s, @"siri/start", @"recording");
-            dispatch_block_t staleEp = [mockEndpointHandler copy];
-            Expect(s, @"siri/reset", @"reset");
-            staleEp();
-        });
-        assert(endpointNotified == 1);
-        if (epToken != NOTIFY_TOKEN_INVALID) notify_cancel(epToken);
     }
     return 0;
 }

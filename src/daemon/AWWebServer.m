@@ -76,7 +76,7 @@ void AWHandleClient(int fd, NSString *host, NSString *session, NSString **comman
     if (control && (!headers[@"content-length"] || [headers[@"content-length"] isEqual:@"0"])) {
         if ([parts[0] isEqual:@"GET"] && ([path isEqual:@"/health"] || [path isEqual:@"/api/health"]))
             *command = @"health";
-        if ([parts[0] isEqual:@"POST"] && [@[@"/start",@"/stop",@"/cancel",@"/siri/start",@"/siri/stop",@"/siri/reset"] containsObject:path])
+        if ([parts[0] isEqual:@"POST"] && [@[@"/start",@"/stop",@"/cancel"] containsObject:path])
             *command = [path substringFromIndex:1];
         if (*command) return;
     }

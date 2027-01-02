@@ -69,7 +69,7 @@ async function main(): Promise<void> {
     console.log(
       `& "${process.execPath}" ".\\install-ipa-deb.ts" [both|ipa|deb]\n` +
       '默认 (both) 通过 USB 先尝试安装 AirVoice7.ipa（若设备已由 DEB 安装系统应用 /Applications/AirVoice7.app 触发 PackageExtractionFailed，会自动跳过 IPA 继续安装 DEB），再安装 DEB 并检查后台服务；越狱设备也可直接指定 deb 模式。\n' +
-      '若本地存在 6 字段 config.json（asrUrl/asrApiKey/asrModel 供键盘纯 ASR 语音转文字，llmUrl/llmApiKey/llmModel 供 Home 键 Siri DeepSeek 多轮连续对话）且含非空密钥，将自动同步至设备 /var/mobile/Library/AirVoice7/config.json。'
+      '若本地存在 6 字段 config.json（asrUrl/asrApiKey/asrModel 与 llmUrl/llmApiKey/llmModel）且含非空密钥，将自动同步至设备 /var/mobile/Library/AirVoice7/config.json。'
     );
     return;
   }

@@ -39,7 +39,7 @@ int ConnectLoopback(int timeoutMs, int *outErrno) {
 }
 
 __attribute__((noinline))
-static BOOL ParseResponseObj(id obj, const char *path, NSString **outText, NSString **outRawText) {
+static BOOL ParseResponseObj(id obj, const char *path, NSString **outText) {
     if (![obj isKindOfClass:[NSDictionary class]]) return NO;
     NSDictionary *d = (NSDictionary *)obj;
     if ([d[@"status"] isEqual:@"error"]) {
@@ -47,18 +47,14 @@ static BOOL ParseResponseObj(id obj, const char *path, NSString **outText, NSStr
         return NO;
     }
     const char *cmd = path[0] == '/' ? path + 1 : path;
-    NSString *expected = cmd[0] == 'c' ? @"cancelled"
-                       : (!strcmp(cmd, "start") || !strcmp(cmd, "siri/start")) ? @"recording"
-                       : !strcmp(cmd, "siri/reset") ? @"reset"
-                       : @"ok";
+    NSString *expected = cmd[0] == 'c' ? @"cancelled" : !strcmp(cmd, "start") ? @"recording" : @"ok";
     if (![d[@"status"] isEqual:expected]) return NO;
     if (outText && [d[@"text"] isKindOfClass:[NSString class]]) *outText = d[@"text"];
-    if (outRawText && [d[@"rawText"] isKindOfClass:[NSString class]]) *outRawText = d[@"rawText"];
     return YES;
 }
 
 __attribute__((noinline))
-static BOOL SendPlistFallbackCommand(const char *cmd, int timeoutMs, NSString **outText, NSString **outRawText) {
+static BOOL SendPlistFallbackCommand(const char *cmd, int timeoutMs, NSString **outText) {
     uint64_t seq = ++gIpcSeq;
     NSDictionary *request = @{@"cmd":[NSString stringWithUTF8String:cmd], @"seq":@(seq)};
     if (![request writeToFile:@AIRVOICE_IPC_CMD_PLIST atomically:YES]) return NO;
@@ -68,7 +64,7 @@ static BOOL SendPlistFallbackCommand(const char *cmd, int timeoutMs, NSString **
     for (int i = 0; i < timeoutMs / 40; i++) {
         NSDictionary *reply = [NSDictionary dictionaryWithContentsOfFile:@AIRVOICE_IPC_REPLY_PLIST];
         if (reply && [reply[@"seq"] unsignedLongLongValue] == seq) {
-            return ParseResponseObj(reply, cmd, outText, outRawText);
+            return ParseResponseObj(reply, cmd, outText);
         }
         usleep(40000);
     }
@@ -76,19 +72,19 @@ static BOOL SendPlistFallbackCommand(const char *cmd, int timeoutMs, NSString **
 }
 
 __attribute__((noinline))
-BOOL SendLoopbackPostEx(const char *path, int timeoutMs, BOOL allowFallback, NSString **outText, NSString **outRawText) {
+BOOL SendLoopbackPost(const char *path, int timeoutMs, BOOL allowFallback, NSString **outText) {
     int errCode = 0;
     int fd = ConnectLoopback(timeoutMs, &errCode);
     if (fd < 0) {
         if (allowFallback && (errCode == EACCES || errCode == EPERM)) {
-            return SendPlistFallbackCommand(path + 1, timeoutMs, outText, outRawText);
+            return SendPlistFallbackCommand(path + 1, timeoutMs, outText);
         }
     } else {
         char req[192];
         int reqLen = snprintf(req, sizeof(req), "POST %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-AirVoice-Control: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", path, APP_DEFAULT_PORT);
         if (reqLen <= 0 || (size_t)reqLen >= sizeof(req)) { close(fd); return NO; }
         ssize_t sn = send(fd, req, (size_t)reqLen, 0);
-        char buf[16384];
+        char buf[8192];
         size_t len = 0;
         ssize_t n = 0;
         if (sn == reqLen) {
@@ -103,13 +99,9 @@ BOOL SendLoopbackPostEx(const char *path, int timeoutMs, BOOL allowFallback, NSS
             id obj = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytesNoCopy:body length:len - (size_t)(body - buf) freeWhenDone:NO]
                                                      options:0
                                                        error:nil];
-            return ParseResponseObj(obj, path, outText, outRawText);
+            return ParseResponseObj(obj, path, outText);
         }
     }
     NSLog(@"[AVT] %s io=%d", path, errCode);
     return NO;
-}
-
-BOOL SendLoopbackPost(const char *path, int timeoutMs, BOOL allowFallback, NSString **outText) {
-    return SendLoopbackPostEx(path, timeoutMs, allowFallback, outText, nil);
 }
