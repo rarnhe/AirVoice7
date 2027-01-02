@@ -433,6 +433,10 @@ static void InstallAssistantServicesHooks(void) {
     ApplyHooks(cls, kAFConnHooks, sizeof(kAFConnHooks) / sizeof(*kAFConnHooks));
     if (gIsSpringBoard) {
         ApplyHooks(siriCls, kAFSiriConnHooks, sizeof(kAFSiriConnHooks) / sizeof(*kAFSiriConnHooks));
+        Class siriSessionCls = NSClassFromString(@"AFUISiriSession");
+        if (siriSessionCls) {
+            ApplyHooks(siriSessionCls, kAFUISiriSessionHooks, sizeof(kAFUISiriSessionHooks) / sizeof(*kAFUISiriSessionHooks));
+        }
     }
     busy = NO;
 }
@@ -521,10 +525,10 @@ static void AirVoiceTweakInit(void) {
             if (siriSessionCls) {
                 ApplyHooks(siriSessionCls, kAFUISiriSessionHooks, sizeof(kAFUISiriSessionHooks) / sizeof(kAFUISiriSessionHooks[0]));
             }
-            if (NSClassFromString(@"AFConnection") || NSClassFromString(@"AFDictationConnection")) {
+            dispatch_async(dispatch_get_main_queue(), ^{
                 InstallAssistantServicesHooks();
-            }
-            dispatch_async(dispatch_get_main_queue(), ^{ RefreshSpringBoardIcon(); });
+                RefreshSpringBoardIcon();
+            });
         } else if (![bundleId isEqualToString:@APP_BUNDLE_ID]) {
             notify_register_dispatch(APP_NOTIFY_STATE, &gStateWatchToken, dispatch_get_main_queue(), ^(int token) {
                 (void)token;

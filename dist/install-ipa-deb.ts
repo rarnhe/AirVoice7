@@ -68,7 +68,7 @@ async function main(): Promise<void> {
   if (mode === '--help') {
     console.log(
       `& "${process.execPath}" ".\\install-ipa-deb.ts" [both|ipa|deb]\n` +
-      '默认通过 USB 先安装 AirVoice7.ipa，再安装 DEB 并检查后台服务。\n' +
+      '默认 (both) 通过 USB 先尝试安装 AirVoice7.ipa（若设备已由 DEB 安装系统应用 /Applications/AirVoice7.app 触发 PackageExtractionFailed，会自动跳过 IPA 继续安装 DEB），再安装 DEB 并检查后台服务；越狱设备也可直接指定 deb 模式。\n' +
       '若本地存在 6 字段 config.json（asrUrl/asrApiKey/asrModel 供键盘纯 ASR 语音转文字，llmUrl/llmApiKey/llmModel 供 Home 键 Siri DeepSeek 多轮连续对话）且含非空密钥，将自动同步至设备 /var/mobile/Library/AirVoice7/config.json。'
     );
     return;
@@ -83,9 +83,20 @@ async function main(): Promise<void> {
   const [id] = devices;
   if (mode !== 'deb') {
     console.log('正在通过 USB 安装 AirVoice7.ipa…');
-    const log = output(exe('ideviceinstaller'), ['-u', id, '-i', ipa]);
-    console.log(log);
-    if (!/Install:\s*Complete/i.test(log)) throw new Error('未收到 IPA 安装完成确认');
+    const ipaRes = spawnSync(exe('ideviceinstaller'), ['-u', id, '-i', ipa], { encoding: 'utf8' });
+    const log = (ipaRes.stdout ?? '') + (ipaRes.stderr ?? '');
+    if (log.trim()) console.log(log.trim());
+    const ipaOk = !ipaRes.error && ipaRes.status === 0 && /Install:\s*Complete/i.test(log);
+    if (!ipaOk) {
+      if (mode === 'ipa') {
+        if (ipaRes.error) throw ipaRes.error;
+        throw new Error(log.trim() || '未收到 IPA 安装完成确认');
+      }
+      console.warn(
+        '提示：AirVoice7.ipa 未完成安装（越狱设备若已通过 DEB 部署系统应用 /Applications/AirVoice7.app，installd 返回 PackageExtractionFailed 属预期现象）。\n' +
+        'DEB 安装包已内置完整 /Applications/AirVoice7.app，现跳过重复 IPA 安装并继续安装 DEB 与同步配置…'
+      );
+    }
   }
   if (mode === 'ipa') return;
   const localCfg = loadLocalConfigForSync();

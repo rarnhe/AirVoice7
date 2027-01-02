@@ -53,7 +53,10 @@ npm run build:ios7
 ```powershell
 cd .\dist
 
-# 默认模式 (both)：通过 USB 先安装 AirVoice7.ipa，再经 iproxy + SSH 管道安装 DEB 并自动校验 dpkg 状态与 com.airvoice7.daemon 后台服务
+# 越狱设备推荐直接安装 DEB（DEB 已内置完整 /Applications/AirVoice7.app、守护进程与插件）
+node .\install-ipa-deb.ts deb
+
+# 默认模式 (both)：先尝试安装 AirVoice7.ipa（若遇到 /Applications/AirVoice7.app 系统应用冲突如 PackageExtractionFailed 会自动跳过 IPA 继续装 DEB），再安装 DEB 并校验后台服务
 node .\install-ipa-deb.ts
 # 等价于：
 node .\install-ipa-deb.ts both
@@ -61,14 +64,11 @@ node .\install-ipa-deb.ts both
 # 仅通过 USB 安装 AirVoice7.ipa
 node .\install-ipa-deb.ts ipa
 
-# 仅通过 USB (iproxy 转发 22 端口 + SSH) 安装 com.local.airvoice7_1.0.0_iphoneos-arm.deb 并检查 launchctl 服务
-node .\install-ipa-deb.ts deb
-
 # 查看命令行帮助
 node .\install-ipa-deb.ts --help
 ```
 
-> **一步到位免手工配密钥**：只要在本地 `dist\config.json` 或仓库根目录 `config.json` 中预先填好非空 `asrApiKey` / `llmApiKey`（这两个路径均已加入 `.gitignore`，绝不会被误提交泄露），运行 `node .\install-ipa-deb.ts`（`both` 或 `deb` 模式）时就会通过同一条 USB SSH 通道自动将配置同步至 iPad 的 `/var/mobile/Library/AirVoice7/config.json` 并修正 `mobile:mobile` (`0600`) 权限（同时自动剥离 UTF-8 BOM 头与常见尾随逗号），装完即可直接开口听写或长按 Home 键对话！
+> **一步到位免手工配密钥**：越狱设备推荐直接运行 `node dist\install-ipa-deb.ts deb` 或 `both`（遇到系统应用冲突时 `both` 模式会自动跳过 IPA 继续装 DEB）。只要在本地 `dist\config.json` 或仓库根目录 `config.json` 中预先填好非空 `asrApiKey` / `llmApiKey`（这两个路径均已加入 `.gitignore`，绝不会被误提交泄露），安装 DEB 时就会通过同一条 USB SSH 通道自动将配置同步至 iPad 的 `/var/mobile/Library/AirVoice7/config.json` 并修正 `mobile:mobile` (`0600`) 权限（同时自动剥离 UTF-8 BOM 头与常见尾随逗号），装完即可直接开口听写或长按 Home 键对话！
 
 #### 方式二：局域网 Wi-Fi SSH 安装 `.deb`
 
